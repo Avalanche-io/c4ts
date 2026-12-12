@@ -49,6 +49,8 @@ const SELECTIONS: Array<[string, (path: string, e: Entry) => boolean]> = [
   ['path-leaf', named(n => n === 'leaf.txt')],
   ['path-mid', named(n => n === 'mid.txt')],
   ['path-deep', named(n => n === 'deep/')],
+  // sub/ keeps all its children, but deep/ under it changed: sub/ changed too.
+  ['path-not-o', named((n, e) => !isDir(e) && !n.startsWith('o'))],
 ]
 
 // Which folders, in each result, the filter can't state: [null C4 ID, null size].
@@ -61,6 +63,7 @@ const NULLS: Record<string, Array<[string, boolean]>> = {
   'path-leaf': [['sub/', true], ['sub/deep/', false]],
   'path-mid': [['sub/', false]],
   'path-deep': [['sub/', false]],
+  'path-not-o': [['sub/', true], ['sub/deep/', false]],
 }
 
 const withClock = () => {

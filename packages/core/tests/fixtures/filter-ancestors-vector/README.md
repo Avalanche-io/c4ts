@@ -35,6 +35,7 @@ sub/
 | path-leaf.c4m | `FilterByPath("leaf.txt")` |
 | path-mid.c4m | `FilterByPath("mid.txt")` |
 | path-deep.c4m | `FilterByPath("deep/")` |
+| path-not-o.c4m | `FilterByPath("[^o]*")`: every file but other.txt (no folder matches, since `*` doesn't cross `/`) |
 
 **What it checks in c4ts.** `Manifest.filter` hashes nothing (it is
 synchronous, and c4ts hashes asynchronously). So a folder it changes has a

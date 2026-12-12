@@ -44,4 +44,5 @@ func TestGenFilterAncestorsFixture(t *testing.T) {
 	write("path-leaf", m.FilterByPath("leaf.txt"))
 	write("path-mid", m.FilterByPath("mid.txt"))
 	write("path-deep", m.FilterByPath("deep/"))
+	write("path-not-o", m.FilterByPath("[^o]*"))
 }
