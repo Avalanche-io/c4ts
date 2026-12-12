@@ -480,8 +480,9 @@ export function rangeDataFor(entries: Entry[], ...lists: Map<string, string>[]):
 // ---- Metadata Propagation ----
 
 // The C4 ID of an empty listing: the ID of zero bytes. A directory with no
-// listed children and this ID is known to be empty.
-const EMPTY_LISTING_ID =
+// listed children and this ID is known to be empty. (Exported for
+// reconcile's completeness check; not part of the package's API.)
+export const EMPTY_LISTING_ID =
   'c459dsjfscH38cYeXXYogktxf4Cd9ibshE3BHUo6a58hBXmRQdZrAkZzsWcbWtDg5oQstpDuni4Hirj75GEmTc1sFT'
 
 function propagateMetadata(entries: Entry[]): void {
