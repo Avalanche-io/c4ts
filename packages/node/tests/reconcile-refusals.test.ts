@@ -21,7 +21,7 @@ import { scan } from '../../core/src/scanner.js'
 // Through 1.0.26 each of these planned removals of files the description
 // keeps; none ran only because NodeFS.remove passed `recursive: undefined`,
 // which every Node rejects, so no removal through reconcile ever happened.
-// Removal is unchanged here, so no test below needs a removal to succeed.
+// The last two tests need removal to work.
 
 const VECTOR = fileURLToPath(new URL('../../core/tests/fixtures/chain-base-vector/', import.meta.url))
 const fs = new NodeFS()
@@ -217,4 +217,15 @@ describe('reconcile on NodeFS refuses what it cannot read in full', () => {
     expect(await snapshot(root)).toEqual({ 'old.txt': 'old\n' })
   })
 
+  // The renumber needs a removal (shot.0001 leaves the target).
+  it('renumber with the content reaches the target', () => reachesTarget('renumber'), 60_000)
+
+  it('removes a file the target lacks (NodeFS.remove works)', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'c4ts-remove-'))
+    const target = await scan(fs, await write(join(dir, 'after'), { 'keep.txt': 'keep\n' }))
+    const root = await write(join(dir, 'work'), { 'keep.txt': 'keep\n', 'extra.txt': 'extra\n' })
+    const r = await reconcile(target, root, new MemoryStore())
+    expect(r.errors).toEqual([])
+    expect(await snapshot(root)).toEqual({ 'keep.txt': 'keep\n' })
+  })
 })
