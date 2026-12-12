@@ -76,15 +76,27 @@ export async function plan(
   const actual = new Map<string, boolean>() // path -> isDir
   await collectExisting(fs, rootPath, '', actual)
 
+  // A name that changes kind. A non-folder is removed just before a folder
+  // is made at its path, and a file is created just after the emptied
+  // folder at its path is removed. Nothing else moves. Through 1.0.26 the
+  // folder was looked for with its trailing slash, which NodeFS reads as
+  // absent when a file has the name (ENOTDIR), so the file was removed
+  // last, after the mkdir and the creates under it had failed; and a folder
+  // becoming a file was planned as a file removal and a create, before its
+  // contents were removed, and was never removed itself.
+  const replacedFiles = new Set<string>() // a file where a folder goes
+  const afterRmdir = new Map<string, ReconcileOp>() // a file where a folder is
+
   // Phase 1: directories to create (sorted by depth for correct ordering)
   const sortedDirs = [...desiredDirs].sort()
   for (const dir of sortedDirs) {
-    const fullPath = joinPath(rootPath, dir)
+    const name = dir.replace(/\/$/, '')
     try {
-      const stat = await fs.stat(fullPath)
+      const stat = await fs.stat(joinPath(rootPath, name))
       if (!stat.isDirectory) {
-        operations.push({ type: 'remove', path: dir })
+        operations.push({ type: 'remove', path: name })
         operations.push({ type: 'mkdir', path: dir })
+        replacedFiles.add(name)
       }
     } catch {
       operations.push({ type: 'mkdir', path: dir })
@@ -98,9 +110,12 @@ export async function plan(
     try {
       const stat = await fs.stat(fullPath)
       if (stat.isDirectory) {
-        // Directory exists where file should be — remove first
-        operations.push({ type: 'remove', path })
-        operations.push({ type: 'create', path, entry })
+        // A folder where the file goes: created after the folder is
+        // emptied and removed (Phase 3).
+        if (entry.c4id && store && !(await store.has(entry.c4id))) {
+          missing.push(entry.c4id.toString())
+        }
+        afterRmdir.set(path, { type: 'create', path, entry })
       } else if (entry.c4id) {
         // File exists — check if content matches
         const stream = await fs.readFile(fullPath)
@@ -133,6 +148,7 @@ export async function plan(
   for (const [path, pathIsDir] of actual) {
     // Normalize: directory paths in manifest end with /
     const manifestPath = pathIsDir ? (path.endsWith('/') ? path : path + '/') : path
+    if (replacedFiles.has(path)) continue // removed in Phase 1
     if (!desiredPaths.has(manifestPath) && !desiredPaths.has(path)) {
       toRemove.push(path)
     }
@@ -142,6 +158,14 @@ export async function plan(
   for (const path of toRemove) {
     const isDirectory = actual.get(path)
     operations.push({ type: isDirectory ? 'rmdir' : 'remove', path })
+  }
+  // A folder where a file goes, emptied by the removals above, is removed
+  // and the file created in its place. One that still holds anything (a
+  // file whose removal failed, or a hidden name the walk doesn't list) is
+  // kept and named, and the create's error says why.
+  for (const [path, create] of afterRmdir) {
+    operations.push({ type: 'rmdir', path })
+    operations.push(create)
   }
 
   return { operations, missing, skipped, directories }
