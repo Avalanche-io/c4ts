@@ -218,10 +218,27 @@ export async function apply(
           result.removed++
           break
 
-        case 'rmdir':
+        case 'rmdir': {
+          // A folder is removed only when it is empty. One that still holds
+          // anything (a file whose removal failed, say) is kept and named.
+          // Through 1.0.26 this removed the folder with everything in it,
+          // including files reported above as not removed. The check is
+          // here, not in a filesystem, so it holds for every one; the call
+          // below still says recursive because NodeFS's rm refuses a
+          // directory without it (ERR_FS_EISDIR), and the folder is empty.
+          let held = 0
+          for await (const _ of fs.readDir(fullPath)) held++
+          if (held > 0) {
+            result.errors.push({
+              path: op.path,
+              error: new C4Error(`kept ${op.path}: it still holds ${held} ${held === 1 ? 'entry' : 'entries'}`),
+            })
+            break
+          }
           await fs.remove(fullPath, { recursive: true })
           result.removed++
           break
+        }
       }
     } catch (err) {
       result.errors.push({ path: op.path, error: err as Error })
