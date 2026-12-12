@@ -321,7 +321,12 @@ export async function apply(
  *   size (nobody listed it). Through 1.0.26 it read as empty. A folder
  *   written as empty (the empty listing's ID, or no ID and size 0) is
  *   complete;
- * - a folded range, which c4ts can't expand into files.
+ * - a folded range, which c4ts can't expand into files;
+ * - a name given twice, as a file and as a folder, in one folder (a chain
+ *   can write both). One path can't be both. Through 1.0.26 the plan dropped
+ *   one of them without a word: onto a file of that name, on a filesystem
+ *   that removes files (MemoryFS), the file was removed, the folder made,
+ *   and the result had no error.
  *
  * Missing content, the fourth case, is refused by apply (refuseMissing): plan
  * is the dry run, and still returns it.
@@ -351,6 +356,19 @@ function refuseIncomplete(manifest: Manifest): void {
     if (id === EMPTY_LISTING_ID) continue // written as empty
     if (id === null && entry.size === 0) continue // observed empty, no ID computed
     byReference.push(`  ${path}: ${id ?? 'no C4 ID, size unknown'}`)
+  }
+  const files = new Set<string>()
+  const folders: string[] = []
+  for (const [path, entry] of manifest) {
+    if (isDir(entry)) folders.push(path.replace(/\/$/, ''))
+    else files.add(path)
+  }
+  const both = folders.filter(p => files.has(p)).sort()
+  if (both.length > 0) {
+    problems.push(
+      `${both.length} ${both.length === 1 ? 'name is' : 'names are'} given both as a file and as a folder: ` +
+        both.join(', '),
+    )
   }
   if (folded.length > 0) {
     problems.push(
