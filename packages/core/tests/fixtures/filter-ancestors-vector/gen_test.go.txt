@@ -1,0 +1,47 @@
+package c4m
+
+// Scratch generator for the c4ts filter-ancestors fixture (never committed
+// to core): runs the Go reference's FilterByPath and FilterByPrefix on
+// $FAV_SRC with the clock fixed, and writes each result's text to $FAV_OUT.
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestGenFilterAncestorsFixture(t *testing.T) {
+	src, out := os.Getenv("FAV_SRC"), os.Getenv("FAV_OUT")
+	if src == "" || out == "" {
+		t.Skip("FAV_SRC and FAV_OUT not set")
+	}
+	b, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Unmarshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := filterNow
+	filterNow = func() time.Time { return time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC) }
+	defer func() { filterNow = saved }()
+	write := func(name string, r *Manifest) {
+		text, err := Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(out, name+".c4m"), text, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("prefix-sub", m.FilterByPrefix("sub/"))
+	write("prefix-sub-deep", m.FilterByPrefix("sub/deep/"))
+	write("prefix-sub-deep-leaf", m.FilterByPrefix("sub/deep/leaf.txt"))
+	write("prefix-top", m.FilterByPrefix("top.txt"))
+	write("path-all-txt", m.FilterByPath("*.txt"))
+	write("path-leaf", m.FilterByPath("leaf.txt"))
+	write("path-mid", m.FilterByPath("mid.txt"))
+	write("path-deep", m.FilterByPath("deep/"))
+}
