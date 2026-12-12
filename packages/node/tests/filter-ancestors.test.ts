@@ -30,6 +30,9 @@ import { scan } from '../../core/src/scanner.js'
 // (c4 #257) write for one tree, with the clock fixed; its README and
 // gen_test.go.txt say how it was made.
 
+// Windows can't hold POSIX modes, so a NodeFS scan there doesn't read
+// Go's modes; as in the other vector tests, that one comparison is skipped.
+const win = process.platform === 'win32'
 const VEC = join(__dirname, '..', '..', 'core', 'tests', 'fixtures', 'filter-ancestors-vector')
 const CLOCK = new Date('2026-12-12T10:00:00Z')
 const CONTENT: Record<string, string> = {
@@ -169,7 +172,7 @@ for (const b of backends) {
         }
         for (const [p, e] of [...r].reverse()) if (isDir(e)) await fs.setMeta!(joinPath(real, p), { mtime: e.timestamp })
         expect(rescan).toBe(encode(await scan(fs, real)))
-        expect(rescan).toBe(await readFile(join(VEC, name + '.c4m'), 'utf8'))
+        if (!(win && b.name === 'NodeFS')) expect(rescan).toBe(await readFile(join(VEC, name + '.c4m'), 'utf8'))
       })
     }
   })
