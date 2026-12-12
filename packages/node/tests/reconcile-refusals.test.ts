@@ -207,4 +207,14 @@ describe('reconcile on NodeFS refuses what it cannot read in full', () => {
 
   it('swap with the content reaches the target', () => reachesTarget('swap'), 60_000)
 
+  it('the dry run (plan) still returns missing content without throwing', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'c4ts-dry-'))
+    const target = await scan(fs, await write(join(dir, 'after'), { 'new.txt': 'new\n' }))
+    const root = await write(join(dir, 'work'), { 'old.txt': 'old\n' })
+    const p = await plan(target, fs, root, new MemoryStore())
+    const id = target.entries.find(e => e.name === 'new.txt')!.c4id!.toString()
+    expect(p.missing).toEqual([id])
+    expect(await snapshot(root)).toEqual({ 'old.txt': 'old\n' })
+  })
+
 })
