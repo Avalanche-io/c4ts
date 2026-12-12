@@ -22,10 +22,9 @@ import { scan } from '../../core/src/scanner.js'
 // result reported as not removed: the only copy of a file the store didn't
 // hold, with an error saying its removal failed.
 //
-// The two filesystems still differ in one thing, which this change leaves
-// alone: MemoryFS removes a file, and NodeFS doesn't. Where that changes
-// the outcome, each backend's own result is pinned below, so a change to
-// either is seen.
+// With NodeFS removing files too, the two filesystems give the same result:
+// each folder's files are removed first, so the folder is empty when its
+// rmdir runs, and it is removed.
 
 type Backend = { name: string; fs: FileSystem; root: () => Promise<string>; cleanup: () => Promise<void> }
 
@@ -117,7 +116,7 @@ for (const b of backends) {
       expect(await snapshot(b.fs, root)).toEqual({ 'keep.txt': 'keep\n' })
     })
 
-    it('the ordinary case: a folder holding a file it could not remove is kept and named', async () => {
+    it('the ordinary case: a folder is removed once its files are gone', async () => {
       const top = await b.root()
       const after = { 'keep.txt': 'keep\n', 'new.txt': 'new\n', 'edit.txt': 'v2\n' }
       const target = await scan(b.fs, await write(b.fs, joinPath(top, 'after'), after))
@@ -129,16 +128,10 @@ for (const b of backends) {
       await errorsNameOnlyWhatIsThere(b.fs, root, r.errors)
       const now = await snapshot(b.fs, root)
       expect([now['new.txt'], now['edit.txt']]).toEqual(['new\n', 'v2\n'])
-      if (b.name === 'NodeFS') {
-        // File removal fails on NodeFS, so sub/ still holds sub/x.txt.
-        expect(now).toEqual({ ...after, 'old.txt': 'old\n', 'sub/': '', 'sub/x.txt': 'x\n' })
-        expect(r.errors.map(e => e.path).sort()).toEqual(['old.txt', 'sub', 'sub/x.txt'])
-        expect(String(r.errors.find(e => e.path === 'sub')!.error.message)).toBe('kept sub: it still holds 1 entry')
-      } else {
-        // MemoryFS removes files, so sub/ is empty when its rmdir runs.
-        expect(now).toEqual(after)
-        expect(r.errors).toEqual([])
-      }
+      // sub/x.txt is removed first, so sub/ is empty when its rmdir runs.
+      expect(now).toEqual(after)
+      expect(r.errors).toEqual([])
+      expect(r.removed).toBe(3)
     })
 
     it('case (c) in a folder: the only copy of a file in a folder the target lacks', async () => {
@@ -147,15 +140,10 @@ for (const b of backends) {
       const root = await write(b.fs, joinPath(top, 'work'), { 'keep.txt': 'keep\n', 'old/only.txt': 'only copy\n' })
       const r = await apply(await plan(target, b.fs, root, new MemoryStore()), b.fs, root, new MemoryStore())
       await errorsNameOnlyWhatIsThere(b.fs, root, r.errors)
-      if (b.name === 'NodeFS') {
-        expect(await snapshot(b.fs, root)).toEqual({ 'keep.txt': 'keep\n', 'old/': '', 'old/only.txt': 'only copy\n' })
-        expect(r.errors.map(e => e.path).sort()).toEqual(['old', 'old/only.txt'])
-      } else {
-        // MemoryFS removes the file itself (whether reconcile should remove
-        // a file whose bytes nothing keeps is a separate, open question).
-        expect(await snapshot(b.fs, root)).toEqual({ 'keep.txt': 'keep\n' })
-        expect(r.errors).toEqual([])
-      }
+      // The file is removed, and nothing keeps its bytes: this is the case
+      // the maintainer's question is about. Pinned as it runs.
+      expect(await snapshot(b.fs, root)).toEqual({ 'keep.txt': 'keep\n' })
+      expect(r.errors).toEqual([])
     })
   })
 }

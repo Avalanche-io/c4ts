@@ -84,7 +84,10 @@ export class NodeFS implements FileSystem {
 
   async remove(path: string, options?: { recursive?: boolean }): Promise<void> {
     try {
-      await rm(path, { recursive: options?.recursive, force: true })
+      // recursive must be a boolean: Node (18 to 26), Bun and Deno all reject
+      // an explicit `recursive: undefined` (ERR_INVALID_ARG_TYPE), so through
+      // 1.0.26 no removal through reconcile ever happened.
+      await rm(path, { recursive: options?.recursive === true, force: true })
     } catch (err: any) {
       if (err.code === 'ENOENT') throw new FileNotFoundError(path)
       throw err
