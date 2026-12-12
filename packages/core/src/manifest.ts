@@ -234,15 +234,66 @@ export class Manifest {
     }
   }
 
-  /** Filter entries by glob pattern or predicate. */
+  /**
+   * The c4m of the filesystem holding the entries `predicate` selects (given
+   * each entry's full path, a folder's ending in "/") and every folder above
+   * one, each this manifest's line (copied; this manifest is unchanged):
+   *
+   * - a file, link or range keeps its line as stated, nulls included, and a
+   *   kept range its ID list;
+   * - a folder that holds what it held here is unchanged and keeps its line;
+   * - a folder the filter changes keeps its mode and takes the time of the
+   *   call, read once, in whole seconds. A changed folder left with nothing
+   *   is empty: size 0 with the empty listing's C4 ID.
+   *
+   * This method is synchronous and c4ts hashes asynchronously, so any other
+   * changed folder gets a null C4 ID, and a null size when a folder under
+   * it changed too; materialising the result and scanning it (reconcile or
+   * Workspace.checkout, then scan) states them. The Go reference's
+   * FilterByPath and c4py's filter derive them in the filter.
+   *
+   * Through 1.0.26 filter kept only the selected entries, at their depths,
+   * with none of the folders above them, so the encoded text read back at
+   * other paths: under a file, under no folder, or (a predicate keeping a
+   * folder and a deeper file) silently under that folder.
+   */
   filter(predicate: (path: string, entry: Entry) => boolean): Manifest {
     const idx = this.ensureIndex()
+    const paths = this.entries.map(e => idx.pathOf.get(e) ?? e.name)
+    const present = new Set<string>()
+    this.entries.forEach((e, i) => {
+      if (!predicate(paths[i], e)) return
+      for (let q = paths[i]; q !== '' && !present.has(q); q = parentDirPath(q)) present.add(q)
+    })
     const filtered = new Manifest()
     filtered.version = this.version
-    for (const entry of this.entries) {
-      const path = idx.pathOf.get(entry) ?? entry.name
-      if (predicate(path, entry)) {
-        filtered.entries.push({ ...entry })
+    if (present.size > 0) {
+      const now = new Date(Math.floor(filterNow().getTime() / 1000) * 1000)
+      const stated = new Map<Entry, Entry>() // each kept folder -> its line here
+      this.entries.forEach((e, i) => {
+        if (!present.has(paths[i])) return
+        const copy = { ...e }
+        filtered.entries.push(copy)
+        if (isDir(e)) stated.set(copy, e)
+      })
+      // Deepest first, so a folder sees its children's final lines.
+      const changed = new Set<Entry>()
+      const unstated = new Set<Entry>() // changed folders whose C4 ID is null
+      const folders = [...stated.keys()].sort((a, b) => b.depth - a.depth)
+      for (const dir of folders) {
+        const kids = getDirectoryChildren(filtered.entries, dir)
+        const was = getDirectoryChildren(this.entries, stated.get(dir)!)
+        if (kids.length === was.length && kids.every(k => !changed.has(k))) continue
+        changed.add(dir)
+        dir.timestamp = now
+        if (kids.length === 0) {
+          dir.c4id = C4ID.parse(EMPTY_LISTING_ID)
+          dir.size = 0
+          continue
+        }
+        dir.c4id = null
+        dir.size = kids.some(k => unstated.has(k)) ? NULL_SIZE : calculateDirectorySize(kids)
+        unstated.add(dir)
       }
     }
     // The filtered c4m carries the list of every range it keeps and none
@@ -475,6 +526,20 @@ export function rangeDataFor(entries: Entry[], ...lists: Map<string, string>[]):
     }
   }
   return out
+}
+
+// The clock filter reads, once per call, for the time of the folders it
+// changes. Tests set it with setFilterClock (not part of the package's API).
+let filterNow: () => Date = () => new Date()
+export function setFilterClock(clock: () => Date): void {
+  filterNow = clock
+}
+
+/** The full path of p's parent folder ("a/b/" for "a/b/c" and "a/b/c/"), or "" at the root. */
+function parentDirPath(p: string): string {
+  const clean = p.endsWith('/') ? p.slice(0, -1) : p
+  const i = clean.lastIndexOf('/')
+  return i < 0 ? '' : clean.slice(0, i + 1)
 }
 
 // ---- Metadata Propagation ----

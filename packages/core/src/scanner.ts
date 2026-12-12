@@ -28,8 +28,8 @@ export interface ScanOptions {
  * resolved bottom-up from their already-resolved direct children, as
  * the Go scanner does: a directory keeps its own mtime, its size is the
  * children's sizes plus the bytes of their canonical one-level listing,
- * and its C4 ID is the ID of that listing (identical to
- * `manifest.filter(<direct children>).computeC4ID()`).
+ * and its C4 ID is the ID of that listing (the computeC4ID of a manifest
+ * holding its direct children at depth 0).
  */
 export async function scan(
   fs: FileSystem,

@@ -203,18 +203,16 @@ describe('Manifest.validate', () => {
 describe('Manifest.filter', () => {
   it('filters by predicate', async () => {
     const m = await Manifest.parse(vector.canonical)
+    // The files, and src/, the folder above main.go (through 1.0.26 src/
+    // was dropped and main.go read back at the root).
     const filesOnly = m.filter((_path, entry) => !isDir(entry))
-    expect(filesOnly.entries.length).toBe(2)
-    for (const e of filesOnly.entries) {
-      expect(isDir(e)).toBe(false)
-    }
+    expect([...filesOnly].map(([p]) => p)).toEqual(['README.md', 'src/', 'src/main.go'])
   })
 
   it('filters by path pattern', async () => {
     const m = await Manifest.parse(vector.canonical)
     const goFiles = m.filter((path) => path.endsWith('.go'))
-    expect(goFiles.entries.length).toBe(1)
-    expect(goFiles.entries[0].name).toBe('main.go')
+    expect([...goFiles].map(([p]) => p)).toEqual(['src/', 'src/main.go'])
   })
 })
 

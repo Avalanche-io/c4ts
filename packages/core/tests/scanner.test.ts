@@ -65,7 +65,8 @@ describe('scan resolves directories bottom-up', () => {
   it('directory ID is the ID of its direct children\'s canonical listing', async () => {
     const m = await scan(await seed(), 'root')
     for (const [path, e] of m.directories()) {
-      const listing = m.filter(p => p.startsWith(path) && p !== path)
+      const listing = Manifest.create()
+      listing.entries = directChildren(m, path).map(c => ({ ...c, depth: 0 }))
       const want = await listing.computeC4ID()
       expect(e.c4id!.toString(), path).toBe(want.toString())
     }
