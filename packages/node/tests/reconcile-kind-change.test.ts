@@ -9,6 +9,7 @@ import { joinPath, streamToBytes } from '../../core/src/filesystem.js'
 import { MemoryStore } from '../../core/src/memory-store.js'
 import { encode } from '../../core/src/encoder.js'
 import { plan, apply } from '../../core/src/reconcile.js'
+import { applyPatch, patchDiff } from '../../core/src/diff.js'
 import { scan } from '../../core/src/scanner.js'
 
 // reconcile turns a file into a folder of the same name, and a folder into a
@@ -214,6 +215,28 @@ for (const b of backends) {
       const r = await apply(p, b.fs, root, s)
       expect(r.errors.map(e => `${e.path}: ${e.error.message}`)).toEqual([])
       expect(await snapshot(b.fs, root)).toEqual({ '.x': 'hidden\n', keep: 'other\n' })
+    })
+
+    it('a description naming one path both as a file and as a folder is refused, nothing changed', async () => {
+      // t0 = {o, x as a file} with the patch from {o} to {o, x/ = {y}} applied:
+      // the four entries c4ts reads from `cat t0.c4m; c4 diff tb.c4m t1.c4m`
+      // written by the Go reference's CLI.
+      const top = await b.root()
+      const t0 = await scan(b.fs, await tree(b.fs, joinPath(top, 't0'), { o: 'o\n', x: T0.x }))
+      const tb = await scan(b.fs, await tree(b.fs, joinPath(top, 'tb'), { o: 'o\n' }))
+      const t1 = await scan(b.fs, await tree(b.fs, joinPath(top, 't1'), { o: 'o\n', 'x/y': T1['x/y'] }))
+      const both = applyPatch(t0, (await patchDiff(tb, t1)).patch)
+      expect([...both].map(([p]) => p)).toEqual(['o', 'x', 'x/', 'x/y'])
+      const s = new MemoryStore()
+      for (const t of [T0.x, T1['x/y'], 'o\n']) await s.put(new TextEncoder().encode(t))
+      for (const [name, start] of [['folder', { o: 'o\n', 'x/y': T1['x/y'] }], ['file', { o: 'o\n', x: T0.x }]] as const) {
+        const root = await tree(b.fs, joinPath(top, `onto-${name}`), start)
+        const before = await snapshot(b.fs, root)
+        await expect(plan(both, b.fs, root, s)).rejects.toThrow(
+          'nothing was written or removed: 1 name is given both as a file and as a folder: x',
+        )
+        expect(await snapshot(b.fs, root)).toEqual(before)
+      }
     })
 
     it('with no change of kind the plan keeps the released order', async () => {
