@@ -9,6 +9,7 @@ import {
   isPathName,
 } from './entry.js'
 import { unsafeName } from './safename.js'
+import { C4Error } from './errors.js'
 import {
   InvalidEntryError,
   EmptyPatchError,
@@ -559,6 +560,20 @@ export async function decode(text: string): Promise<DecodeResult> {
     // Reject directives
     if (trimmed.startsWith('@')) {
       throw new InvalidEntryError(`directives not supported (line ${lineNum})`)
+    }
+
+    // A second section over an external base resolves only onto the base,
+    // which the decoder doesn't have: each section is a patch over the state
+    // the ones before it made, starting from the base, and folding them is
+    // not that. Refused, naming the base, as the Go reference's Decode
+    // refuses it. decode, loads and Manifest.parse all read through here,
+    // so they give the same answer. Through 1.0.26 loads returned the
+    // sections apart with entries [], and Manifest.parse folded them.
+    if (patchMode && result.base) {
+      throw new C4Error(
+        `unresolved external base ${result.base.toString()}: more than one section follows it, ` +
+          'and they resolve only onto the base',
+      )
     }
 
     // Parse entry

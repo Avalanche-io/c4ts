@@ -3,7 +3,7 @@ import { identifyBytes } from './id.js'
 import type { FileSystem } from './filesystem.js'
 import { streamToBytes, bytesToStream, joinPath } from './filesystem.js'
 import type { Store } from './store.js'
-import type { Manifest } from './manifest.js'
+import { type Manifest, EMPTY_LISTING_ID } from './manifest.js'
 import { type Entry, isDir, NULL_TIMESTAMP, timestampIsNull } from './entry.js'
 import { C4Error } from './errors.js'
 
@@ -54,7 +54,7 @@ export async function plan(
   rootPath: string,
   store?: Store,
 ): Promise<ReconcilePlan> {
-  refuseFoldedRanges(manifest)
+  refuseIncomplete(manifest)
   const operations: ReconcileOp[] = []
   const missing: string[] = []
   const skipped: string[] = []
@@ -157,6 +157,14 @@ export async function apply(
   store?: Store,
   options?: ReconcileOptions,
 ): Promise<ReconcileResult> {
+  // Content the store doesn't hold can't be written: refused before the
+  // first operation, naming each missing C4 ID and its path, so a caller
+  // never has to read a result's errors to learn the run did nothing.
+  // Through 1.0.26 every operation ran, removals included, and each missing
+  // file was a ContentNotFoundError in the result. plan, the dry run, still
+  // returns missing so the caller can fetch it.
+  refuseMissing(reconcilePlan)
+
   const result: ReconcileResult = {
     created: 0,
     updated: 0,
@@ -210,10 +218,27 @@ export async function apply(
           result.removed++
           break
 
-        case 'rmdir':
+        case 'rmdir': {
+          // A folder is removed only when it is empty. One that still holds
+          // anything (a file whose removal failed, say) is kept and named.
+          // Through 1.0.26 this removed the folder with everything in it,
+          // including files reported above as not removed. The check is
+          // here, not in a filesystem, so it holds for every one; the call
+          // below still says recursive because NodeFS's rm refuses a
+          // directory without it (ERR_FS_EISDIR), and the folder is empty.
+          let held = 0
+          for await (const _ of fs.readDir(fullPath)) held++
+          if (held > 0) {
+            result.errors.push({
+              path: op.path,
+              error: new C4Error(`kept ${op.path}: it still holds ${held} ${held === 1 ? 'entry' : 'entries'}`),
+            })
+            break
+          }
           await fs.remove(fullPath, { recursive: true })
           result.removed++
           break
+        }
       }
     } catch (err) {
       result.errors.push({ path: op.path, error: err as Error })
@@ -260,18 +285,81 @@ export async function apply(
  * holding the ID list's bytes, and counted as created. plan() is the gate
  * for reconcile and Workspace.checkout alike, the dry run included.
  */
-function refuseFoldedRanges(manifest: Manifest): void {
+/**
+ * reconcile removes a file only when the description, read in full, says the
+ * folder that holds it is complete. This refuses, before anything is touched
+ * and naming what it refused, every description it can't read in full:
+ *
+ * - a base: a c4m naming an external base is a patch over a tree c4ts reads
+ *   from no store. Through 1.0.26 its entries were taken for the whole tree;
+ * - a folder carried by reference: a folder line with a C4 ID and no children
+ *   listed (its listing lives under that ID), or with no ID and an unknown
+ *   size (nobody listed it). Through 1.0.26 it read as empty. A folder
+ *   written as empty (the empty listing's ID, or no ID and size 0) is
+ *   complete;
+ * - a folded range, which c4ts can't expand into files.
+ *
+ * Missing content, the fourth case, is refused by apply (refuseMissing): plan
+ * is the dry run, and still returns it.
+ */
+function refuseIncomplete(manifest: Manifest): void {
+  const problems: string[] = []
+  if (manifest.base) {
+    problems.push(
+      `unresolved external base ${manifest.base.toString()}: this c4m is a patch over a base ` +
+        'c4ts reads from no store',
+    )
+  }
+  const entries = manifest.entries
   const folded: string[] = []
+  const byReference: string[] = []
+  let i = 0
   for (const [path, entry] of manifest) {
-    if (entry.isSequence) folded.push(path)
+    const next = entries[i + 1]
+    i++
+    if (entry.isSequence) {
+      folded.push(path)
+      continue
+    }
+    if (!isDir(entry)) continue
+    if (next && next.depth > entry.depth) continue // its children are listed
+    const id = entry.c4id ? entry.c4id.toString() : null
+    if (id === EMPTY_LISTING_ID) continue // written as empty
+    if (id === null && entry.size === 0) continue // observed empty, no ID computed
+    byReference.push(`  ${path}: ${id ?? 'no C4 ID, size unknown'}`)
   }
   if (folded.length > 0) {
-    throw new C4Error(
+    problems.push(
       "this version of c4ts can't write a folded range back to files, so nothing was written; " +
         'use a description made without folding (c4 id without -S). Folded ranges: ' +
         folded.join(', '),
     )
   }
+  if (byReference.length > 0) {
+    problems.push(
+      `${byReference.length} folders with no children listed, whose contents c4ts can't read:\n` +
+        byReference.join('\n'),
+    )
+  }
+  if (problems.length > 0) {
+    throw new C4Error('nothing was written or removed: ' + problems.join('\n'))
+  }
+}
+
+/** Refuse a plan whose content the store doesn't hold, naming each ID and path. */
+function refuseMissing(reconcilePlan: ReconcilePlan): void {
+  if (reconcilePlan.missing.length === 0) return
+  const missing = new Set(reconcilePlan.missing)
+  const lines: string[] = []
+  for (const op of reconcilePlan.operations) {
+    const id = op.entry?.c4id?.toString()
+    if ((op.type === 'create' || op.type === 'update') && id && missing.has(id)) {
+      lines.push(`  ${op.path}: ${id}`)
+    }
+  }
+  throw new C4Error(
+    `nothing was written or removed: missing content for ${lines.length} entries:\n` + lines.join('\n'),
+  )
 }
 
 /**
