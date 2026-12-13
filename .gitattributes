@@ -22,3 +22,4 @@ packages/node/tests/fixtures/split-race-store/** -text
 packages/node/tests/fixtures/folded-range-refusal/** -text
 packages/core/tests/fixtures/chain-base-vector/* -text
 packages/core/tests/fixtures/filter-ancestors-vector/* -text
+packages/core/tests/fixtures/folder-time-vector/* -text
