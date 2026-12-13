@@ -173,7 +173,7 @@ const c4id = await manifest.computeC4ID()
 manifest.addEntry(entry)
 manifest.removeEntry(entry)
 manifest.sortEntries()    // files before dirs, natural sort
-manifest.canonicalize()   // propagate size/timestamp from children to parents
+manifest.canonicalize()   // derive null folder sizes from children; a folder's time is its own
 ```
 
 ### Diff, Merge, Patch

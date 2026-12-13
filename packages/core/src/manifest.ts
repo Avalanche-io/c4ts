@@ -7,7 +7,7 @@ import {
   canonicalEntry,
   FlowDirection,
   isPathName,
-  NULL_SIZE, timestampIsNull } from './entry.js'
+  NULL_SIZE } from './entry.js'
 import { naturalLess } from './naturalsort.js'
 import {
   InvalidEntryError,
@@ -158,7 +158,7 @@ export class Manifest {
     return identifyBytes(encoder.encode(text))
   }
 
-  /** Propagate metadata from children to parents. */
+  /** Derive null folder sizes from children; a folder's time is its own. */
   canonicalize(): void {
     propagateMetadata(this.entries)
   }
@@ -550,38 +550,36 @@ function parentDirPath(p: string): string {
 export const EMPTY_LISTING_ID =
   'c459dsjfscH38cYeXXYogktxf4Cd9ibshE3BHUo6a58hBXmRQdZrAkZzsWcbWtDg5oQstpDuni4Hirj75GEmTc1sFT'
 
+// propagateMetadata resolves each null directory size from the directory's
+// children, deepest first. A directory's timestamp is never touched: it is
+// the directory's own modification time, never derived from its contents,
+// so a null one stays null (the maintainer, 2026-11-24; c4 core #226).
+// Through 1.0.26 a null directory timestamp was filled with the newest time
+// among its children.
 function propagateMetadata(entries: Entry[]): void {
   for (let i = entries.length - 1; i >= 0; i--) {
     const entry = entries[i]
     if (!isDir(entry)) continue
 
     // Robust null check: size may be -1, null, or undefined at runtime.
-    const needsSize = !(entry.size >= 0)
-    const needsTimestamp = timestampIsNull(entry.timestamp)
-
-    if (!needsSize && !needsTimestamp) continue
+    if (entry.size >= 0) continue
 
     const children = getDirectoryChildren(entries, entry)
-    if (needsSize) {
-      // A directory with no listed children is empty (size 0) only when
-      // its ID says so: an empty listing hashes to the empty-content ID.
-      // A childless directory with no ID is one nobody read (a hand-written
-      // line, or another tool's output; this line's scanner throws at a
-      // directory it cannot read): its size stays null, because 0 beside
-      // no ID would assert an emptiness nobody saw. A childless directory
-      // with any other ID is collapsed: its listing lives under that ID,
-      // not here, so its size cannot be derived and stays null. Through
-      // 1.0.26 every childless directory gave 0, an invented value
-      // computeC4ID then hashed (childless-dir vector). The scanner states
-      // 0 for a directory it listed as empty.
-      if (children.length === 0) {
-        entry.size = entry.c4id?.toString() === EMPTY_LISTING_ID ? 0 : NULL_SIZE
-      } else {
-        entry.size = calculateDirectorySize(children)
-      }
-    }
-    if (needsTimestamp) {
-      entry.timestamp = getMostRecentModtime(children)
+    // A directory with no listed children is empty (size 0) only when
+    // its ID says so: an empty listing hashes to the empty-content ID.
+    // A childless directory with no ID is one nobody read (a hand-written
+    // line, or another tool's output; this line's scanner throws at a
+    // directory it cannot read): its size stays null, because 0 beside
+    // no ID would assert an emptiness nobody saw. A childless directory
+    // with any other ID is collapsed: its listing lives under that ID,
+    // not here, so its size cannot be derived and stays null. Through
+    // 1.0.26 every childless directory gave 0, an invented value
+    // computeC4ID then hashed (childless-dir vector). The scanner states
+    // 0 for a directory it listed as empty.
+    if (children.length === 0) {
+      entry.size = entry.c4id?.toString() === EMPTY_LISTING_ID ? 0 : NULL_SIZE
+    } else {
+      entry.size = calculateDirectorySize(children)
     }
   }
 }
@@ -617,15 +615,6 @@ function c4mContentSize(entries: Entry[]): number {
     n += encoder.encode(canonicalEntry(e)).byteLength + 1 // +1 for '\n'
   }
   return n
-}
-
-function getMostRecentModtime(entries: Entry[]): Date {
-  let mostRecent = new Date(0)
-  for (const e of entries) {
-    if (timestampIsNull(e.timestamp)) return new Date(0)
-    if (e.timestamp > mostRecent) mostRecent = e.timestamp
-  }
-  return timestampIsNull(mostRecent) ? new Date(0) : mostRecent
 }
 
 function formatBytes(bytes: number): string {
