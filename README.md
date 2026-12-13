@@ -189,10 +189,17 @@ const changes = diff(oldManifest, newManifest)
 // Entries that both carry a C4 ID compare by ID and mode (as in the Go
 // reference); a timestamp-only change to identical content is not a change.
 
-// Three-way merge
+// Three-way merge, as the Go reference's c4m.Merge
 const result = merge(base, local, remote)
-// result.merged    -- Manifest with non-conflicting changes applied
-// result.conflicts -- [{ path, base, local, remote }]
+// result.merged    -- Manifest with every change applied, in tree order. A
+//                     file with two contents is kept twice (the newer under
+//                     its name, the other as NAME.conflict); a file and a
+//                     folder of one name are both kept. A folder the merge
+//                     changes takes the merge's time and has a null C4 ID
+//                     (c4ts hashes asynchronously): materialise and scan
+//                     the result to state it.
+// result.conflicts -- [{ path, base, local, remote }]; resolve every one
+//                     before using result.merged
 
 // Patch operations
 const { oldID, patch } = await patchDiff(oldManifest, newManifest)

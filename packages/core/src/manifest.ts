@@ -276,25 +276,7 @@ export class Manifest {
         filtered.entries.push(copy)
         if (isDir(e)) stated.set(copy, e)
       })
-      // Deepest first, so a folder sees its children's final lines.
-      const changed = new Set<Entry>()
-      const unstated = new Set<Entry>() // changed folders whose C4 ID is null
-      const folders = [...stated.keys()].sort((a, b) => b.depth - a.depth)
-      for (const dir of folders) {
-        const kids = getDirectoryChildren(filtered.entries, dir)
-        const was = getDirectoryChildren(this.entries, stated.get(dir)!)
-        if (kids.length === was.length && kids.every(k => !changed.has(k))) continue
-        changed.add(dir)
-        dir.timestamp = now
-        if (kids.length === 0) {
-          dir.c4id = C4ID.parse(EMPTY_LISTING_ID)
-          dir.size = 0
-          continue
-        }
-        dir.c4id = null
-        dir.size = kids.some(k => unstated.has(k)) ? NULL_SIZE : calculateDirectorySize(kids)
-        unstated.add(dir)
-      }
+      restateFolders(filtered.entries, [...stated.keys()], dir => getDirectoryChildren(this.entries, stated.get(dir)!), now)
     }
     // The filtered c4m carries the list of every range it keeps and none
     // for a range it leaves out, as core's FilterByPath and FilterByPrefix
@@ -584,7 +566,43 @@ function propagateMetadata(entries: Entry[]): void {
   }
 }
 
-function getDirectoryChildren(entries: Entry[], dir: Entry): Entry[] {
+/**
+ * restateFolders states each folder in `folders` (entries of `entries`) as
+ * an operation that made `entries` leaves it, deepest first. A folder whose
+ * children are, line for line, `was(dir)` (the children it had where its
+ * line came from), none of them changed, is unchanged and keeps its line.
+ * Any other folder is changed: it keeps its mode and takes `now`; left with
+ * nothing it is empty (size 0, the empty listing's C4 ID); otherwise its C4
+ * ID is null, because c4ts hashes asynchronously and this is synchronous,
+ * and its size is derived from its children, or null when a folder under it
+ * changed too. Materialising the result and scanning it states the nulls.
+ * It is the one folder rule filter and merge share.
+ */
+export function restateFolders(entries: Entry[], folders: Entry[], was: (dir: Entry) => Entry[] | undefined, now: Date): void {
+  const changed = new Set<Entry>()
+  const unstated = new Set<Entry>() // changed folders whose C4 ID is null
+  const lines = (es: Entry[]) => es.map(e => canonicalEntry(e)).sort()
+  for (const dir of [...folders].sort((a, b) => b.depth - a.depth)) {
+    const kids = getDirectoryChildren(entries, dir)
+    const before = was(dir)
+    if (before !== undefined && kids.length === before.length && kids.every(k => !changed.has(k))) {
+      const a = lines(kids), b = lines(before)
+      if (a.every((l, i) => l === b[i])) continue
+    }
+    changed.add(dir)
+    dir.timestamp = now
+    if (kids.length === 0) {
+      dir.c4id = C4ID.parse(EMPTY_LISTING_ID)
+      dir.size = 0
+      continue
+    }
+    dir.c4id = null
+    dir.size = kids.some(k => unstated.has(k)) ? NULL_SIZE : calculateDirectorySize(kids)
+    unstated.add(dir)
+  }
+}
+
+export function getDirectoryChildren(entries: Entry[], dir: Entry): Entry[] {
   const children: Entry[] = []
   let collecting = false
   for (const e of entries) {

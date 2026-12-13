@@ -1,5 +1,5 @@
-import { type Entry, isDir, canonicalEntry } from './entry.js'
-import { Manifest, rangeDataFor } from './manifest.js'
+import { type Entry, isDir, canonicalEntry, createEntry } from './entry.js'
+import { Manifest, rangeDataFor, restateFolders, getDirectoryChildren } from './manifest.js'
 
 /** Result of diffing two manifests. */
 export interface DiffResult {
@@ -86,93 +86,172 @@ export interface MergeConflict {
   remote: Entry
 }
 
-/** Three-way merge of manifests. */
+// mergeNow is the clock merge reads, once per call, for the time of the
+// folders it changes. Tests set it with setMergeClock (not part of the
+// package's API).
+let mergeNow: () => Date = () => new Date()
+export function setMergeClock(clock: () => Date): void {
+  mergeNow = clock
+}
+
+/**
+ * Three-way merge of manifests, as the Go reference's c4m.Merge. Every
+ * path is taken from the side that changed it relative to base; the same
+ * change on both sides is taken once; a file with two contents is a
+ * conflict, the newer entry keeping the name and the other kept under
+ * NAME.conflict; a file on one side and a folder of the same name on the
+ * other is a conflict on that name, both entries kept as they are. The
+ * result is in tree order, every entry under its own folder.
+ *
+ * A folder the merge changes takes the time of the merge and, because this
+ * is synchronous and c4ts hashes asynchronously, a null C4 ID, and a null
+ * size when a folder under it changed too, as filter's do (restateFolders);
+ * materialising the result and scanning it states them. A folder it
+ * doesn't change keeps its line.
+ *
+ * A merged manifest that names both `p` and `p/` describes no folder a disk
+ * can hold: resolve every conflict before using the result.
+ *
+ * Through 1.0.26 merge reported a folder both sides touched as a conflict
+ * and dropped its line, leaving its children at their depth under another
+ * folder or none; it reported no file-and-folder clash; and it dropped
+ * both versions of a file with two contents.
+ */
 export function merge(base: Manifest, local: Manifest, remote: Manifest): MergeResult {
-  const localDiff = diff(base, local)
-  const remoteDiff = diff(base, remote)
-  const merged = base.copy()
+  const byPath = (m: Manifest) => new Map<string, Entry>([...m])
+  const bm = byPath(base), lm = byPath(local), rm = byPath(remote)
+  const merged = new Map<string, Entry>()
+  const lineFrom = new Map<Entry, { m: Manifest; e: Entry }>() // a merged folder -> its line's input
   const conflicts: MergeConflict[] = []
-
-  // Build sets of changed paths
-  const localChanges = new Map<string, Entry>()
-  for (const { path, entry } of localDiff.added) localChanges.set(path, entry)
-  for (const { path, newEntry } of localDiff.modified) localChanges.set(path, newEntry)
-
-  const localRemoved = new Set(localDiff.removed.map(r => r.path))
-
-  const remoteChanges = new Map<string, Entry>()
-  for (const { path, entry } of remoteDiff.added) remoteChanges.set(path, entry)
-  for (const { path, newEntry } of remoteDiff.modified) remoteChanges.set(path, newEntry)
-
-  const remoteRemoved = new Set(remoteDiff.removed.map(r => r.path))
-
-  // Apply non-conflicting changes
-  const allPaths = new Set([...localChanges.keys(), ...localRemoved, ...remoteChanges.keys(), ...remoteRemoved])
-
-  for (const path of allPaths) {
-    const inLocal = localChanges.has(path) || localRemoved.has(path)
-    const inRemote = remoteChanges.has(path) || remoteRemoved.has(path)
-
-    if (inLocal && !inRemote) {
-      // Only local changed
-      if (localRemoved.has(path)) {
-        const entry = merged.get(path)
-        if (entry) merged.removeEntry(entry)
-      } else {
-        applyChange(merged, path, localChanges.get(path)!)
-      }
-    } else if (!inLocal && inRemote) {
-      // Only remote changed
-      if (remoteRemoved.has(path)) {
-        const entry = merged.get(path)
-        if (entry) merged.removeEntry(entry)
-      } else {
-        applyChange(merged, path, remoteChanges.get(path)!)
-      }
-    } else {
-      // Both changed — check if they agree
-      const localEntry = localChanges.get(path)
-      const remoteEntry = remoteChanges.get(path)
-      const localDel = localRemoved.has(path)
-      const remoteDel = remoteRemoved.has(path)
-
-      if (localDel && remoteDel) {
-        // Both deleted — no conflict
-        const entry = merged.get(path)
-        if (entry) merged.removeEntry(entry)
-      } else if (localEntry && remoteEntry && entriesEqual(localEntry, remoteEntry)) {
-        // Same change — no conflict
-        applyChange(merged, path, localEntry)
-      } else {
-        // Conflict
-        conflicts.push({
-          path,
-          base: merged.get(path),
-          local: localEntry ?? merged.get(path)!,
-          remote: remoteEntry ?? merged.get(path)!,
-        })
-      }
-    }
+  const take = (p: string, e: Entry, m: Manifest) => {
+    const c = { ...e }
+    merged.set(p, c)
+    if (isDir(e)) lineFrom.set(c, { m, e })
   }
+  const conflict = (p: string, l: Entry | undefined, r: Entry | undefined) => {
+    const b = bm.get(p)
+    conflicts.push({ path: p, base: b, local: l ?? b!, remote: r ?? b! })
+    if (!l) { take(p, r!, remote); return }
+    if (!r) { take(p, l, local); return }
+    // The newer entry keeps the name; the other is kept as NAME.conflict.
+    const [winner, wm, loser, lsm] = r.timestamp.getTime() > l.timestamp.getTime()
+      ? [r, remote, l, local] : [l, local, r, remote]
+    take(p, winner, wm)
+    take(conflictName(p), loser, lsm)
+  }
+
+  const all = [...new Set([...bm.keys(), ...lm.keys(), ...rm.keys()])].sort()
+  for (const p of all) {
+    const b = bm.get(p), l = lm.get(p), r = rm.get(p)
+    if (!b) {
+      if (l && !r) take(p, l, local)
+      else if (!l && r) take(p, r, remote)
+      else if (l && r) mergeEqual(l, r) ? take(p, l, local) : conflict(p, l, r)
+      continue
+    }
+    if (l && r) {
+      const lChanged = !mergeEqual(b, l), rChanged = !mergeEqual(b, r)
+      if (!lChanged && !rChanged) take(p, b, base)
+      else if (lChanged && !rChanged) take(p, l, local)
+      else if (!lChanged && rChanged) take(p, r, remote)
+      else mergeEqual(l, r) ? take(p, l, local) : conflict(p, l, r)
+    } else if (l && !r) {
+      if (!mergeEqual(b, l)) conflict(p, l, undefined) // modified here, removed there
+    } else if (!l && r) {
+      if (!mergeEqual(b, r)) conflict(p, undefined, r)
+    }
+    // Removed on both sides: agreed.
+  }
+
+  reportKindClashes(merged, conflicts, lm, rm)
+  ensureMergedFolders(merged)
+
+  const out = new Manifest()
+  out.version = local.version
+  out.entries = [...merged.keys()].sort().map(p => {
+    const e = merged.get(p)!
+    e.name = pathEntryName(p)
+    e.depth = pathDepth(p)
+    return e
+  })
+  out.sortEntries()
+
+  // Every folder that holds children is restated; one carried by
+  // reference (no children listed) keeps its line, as in the reference.
+  const folders = out.entries.filter(e => isDir(e) && getDirectoryChildren(out.entries, e).length > 0)
+  const now = new Date(Math.floor(mergeNow().getTime() / 1000) * 1000)
+  restateFolders(out.entries, folders, dir => {
+    const src = lineFrom.get(dir)
+    return src ? getDirectoryChildren(src.m.entries, src.e) : undefined
+  }, now)
 
   // The merged state carries the ID list of every range it holds, from
   // whichever input has it, and none for a range it does not, as a merge
   // carries a subdirectory's listing (c4 #159; range-data vector,
-  // merged.c4m). Through 2026-11-16 the output kept the base's lists
-  // alone, so a range either side added lost its frames' C4 IDs, and a
-  // range a side removed kept its list.
-  merged.rangeData = rangeDataFor(merged.entries, base.rangeData, local.rangeData, remote.rangeData)
-
-  return { merged, conflicts }
+  // merged.c4m).
+  out.rangeData = rangeDataFor(out.entries, base.rangeData, local.rangeData, remote.rangeData)
+  return { merged: out, conflicts }
 }
 
-function applyChange(m: Manifest, path: string, entry: Entry): void {
-  const existing = m.get(path)
-  if (existing) {
-    Object.assign(existing, entry)
-  } else {
-    m.addEntry({ ...entry })
+// mergeEqual: two files are the same change when they name the same
+// content; two folders when both exist with the same flow; two links when
+// they point at the same target, as c4m.mergeEqual. A file whose C4 ID is
+// null names no content, so two such files are the same change only when
+// their lines are identical: a null is "not known", never "the same".
+function mergeEqual(a: Entry, b: Entry): boolean {
+  if (isDir(a) !== isDir(b)) return false
+  if (isDir(a)) return a.flowDirection === b.flowDirection && a.flowTarget === b.flowTarget
+  if (a.modeType === 'l' || b.modeType === 'l') return a.modeType === b.modeType && a.target === b.target
+  if (a.c4id === null || b.c4id === null || a.c4id.isNil() || b.c4id.isNil()) return canonicalEntry(a) === canonicalEntry(b)
+  return a.c4id.equals(b.c4id)
+}
+
+function conflictName(p: string): string {
+  return p.endsWith('/') ? p.slice(0, -1) + '.conflict/' : p + '.conflict'
+}
+
+// reportKindClashes reports each name the merge holds both as a file (p)
+// and as a folder (p/), one from each side, as a conflict on p, both
+// entries kept as they are. Where p already has a conflict it is completed
+// rather than a second one recorded. As c4m.reportKindClashes.
+function reportKindClashes(merged: Map<string, Entry>, conflicts: MergeConflict[], lm: Map<string, Entry>, rm: Map<string, Entry>): void {
+  const names = [...merged.keys()].filter(p => !p.endsWith('/') && merged.has(p + '/')).sort()
+  for (const p of names) {
+    const dir = p + '/'
+    const lf = lm.has(p), ld = lm.has(dir), rf = rm.has(p), rd = rm.has(dir)
+    let l: Entry, r: Entry
+    if (lf && !ld && rd && !rf) { l = lm.get(p)!; r = rm.get(dir)! } else if (ld && !lf && rf && !rd) { l = lm.get(dir)!; r = rm.get(p)! } else continue
+    const existing = conflicts.find(c => c.path === p || c.path === dir)
+    if (existing) {
+      existing.path = p
+      existing.local ??= l
+      existing.remote ??= r
+    } else {
+      conflicts.push({ path: p, base: undefined, local: l, remote: r })
+    }
   }
+}
+
+// ensureMergedFolders adds a folder line for every folder the merged paths
+// imply and none of the inputs stated; restateFolders then states it.
+function ensureMergedFolders(merged: Map<string, Entry>): void {
+  for (const p of [...merged.keys()]) {
+    const parts = p.replace(/\/$/, '').split('/')
+    for (let i = 1; i < parts.length; i++) {
+      const dir = parts.slice(0, i).join('/') + '/'
+      if (!merged.has(dir)) merged.set(dir, createEntry({ mode: 0o755, modeType: 'd', name: parts[i - 1] + '/', depth: i - 1 }))
+    }
+  }
+}
+
+function pathDepth(p: string): number {
+  return (p.endsWith('/') ? p.slice(0, -1) : p).split('/').length - 1
+}
+
+function pathEntryName(p: string): string {
+  const dir = p.endsWith('/')
+  const parts = (dir ? p.slice(0, -1) : p).split('/')
+  return parts[parts.length - 1] + (dir ? '/' : '')
 }
 
 /** Apply a patch manifest to a base manifest.
