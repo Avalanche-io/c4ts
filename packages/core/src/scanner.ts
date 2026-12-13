@@ -283,8 +283,8 @@ async function resolveDir(dir: Entry, children: Entry[], computeIds: boolean): P
     // Without IDs a directory listed with no children is still empty by
     // observation: its size is a stated 0 and its ID stays null, ordinary
     // partial knowledge. A stated size is kept by propagation, so the
-    // output is byte-identical to 1.0.26's. (1.1 states the empty
-    // listing's ID here; the lines differ only in that column.)
+    // output is byte-identical to 1.0.26's. (Stating the empty listing's
+    // ID here would also be true; full mode states it.)
     dir.size = 0
   }
 
