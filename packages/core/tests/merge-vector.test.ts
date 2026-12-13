@@ -73,7 +73,7 @@ describe('merge vector', () => {
   afterAll(() => setMergeClock(() => new Date()))
 
   it('has every case', () => {
-    expect(cases).toEqual(['content', 'flat-add', 'folder-both-add', 'kind-deep', 'kind-dir-file', 'kind-file-dir', 'nested', 'null-id', 'null-id-swapped'])
+    expect(cases).toEqual(['content', 'flat-add', 'folder-both-add', 'kind-deep', 'kind-dir-file', 'kind-file-dir', 'nested', 'null-id', 'null-id-hardlink', 'null-id-swapped'])
   })
 
   for (const name of cases) {
