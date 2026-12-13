@@ -71,7 +71,7 @@ describe('range data vector (decode half)', () => {
 // Merge(nil, a, b). A patch is written as c4 diff writes it: the old
 // state's C4 ID, then the patch's entries, then the lists of the ranges it
 // adds or changes. On the 1.0.x line the encoder drops a base line (keeping
-// it is c4 #145, 1.1), so the old ID is printed before the encoded patch,
+// it, c4 #145, is not on this line), so the old ID is printed before the encoded patch,
 // as core release/1.0.27's c4 diff does (cmd/c4/diff.go: Println(OldID),
 // then the patch).
 const parse = async (name: string) => Manifest.parse(await load(name))

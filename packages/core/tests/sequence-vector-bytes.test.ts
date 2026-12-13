@@ -24,7 +24,7 @@ import { encode } from '../src/encoder.js'
 // Any other cell fails. Every vendored .c4m must be named by exactly one
 // row.
 //
-// Three rows state 1.1 rules this line does not have; LINE replaces them
+// Three rows state rules that are not on this line; LINE replaces them
 // with what the Go library on core's release/1.0.27 writes, as
 // fixtures/line-1.0.27/README.md records. The vectors themselves are
 // master's, byte for byte.
@@ -86,10 +86,10 @@ const reencode = async (text: string) => new TextEncoder().encode(encode(await M
 const dirs = ['range-data-vector', 'sequence-null-size-vector', 'sequence-size-vector']
 
 const LINE: Record<string, Expect> = {
-  // 1.0.x drops an external base line on re-encode (keeping it is c4 #145, 1.1).
+  // 1.0.x drops an external base line on re-encode (keeping it, c4 #145, is not on this line).
   'range-data-vector/add.c4m': { kind: 'file', file: '../line-1.0.27/range-data-vector/add.c4m' },
   'range-data-vector/remove.c4m': { kind: 'file', file: '../line-1.0.27/range-data-vector/remove.c4m' },
-  // On 1.0.x a 0 beside a non-empty C4 ID is a known 0 (null is c4 #68, 1.1).
+  // On 1.0.x a 0 beside a non-empty C4 ID is a known 0 (null, c4 #68, is not on this line).
   'sequence-null-size-vector/frames-zero-spelled.c4m': { kind: 'itself' },
 }
 

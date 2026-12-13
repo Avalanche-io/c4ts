@@ -5,8 +5,8 @@ import { Manifest } from '../src/manifest.js'
 import { encode } from '../src/encoder.js'
 import { type Entry, NULL_SIZE } from '../src/entry.js'
 
-// A null size on the 1.0.x line is -1, written `-` (1.1's sizeIsNull, which
-// also reads a 0 beside a non-empty C4 ID as null, is not on this line).
+// A null size on the 1.0.x line is -1, written `-` (a sizeIsNull that also
+// reads a 0 beside a non-empty C4 ID as null is not on this line).
 const sizeIsNull = (e: Entry) => !(e.size >= 0)
 
 // Cross-implementation vector: a range's size counts its ID list

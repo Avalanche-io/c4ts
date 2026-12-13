@@ -5,8 +5,8 @@ import { Manifest } from '../src/manifest.js'
 import { encode } from '../src/encoder.js'
 import { type Entry, NULL_SIZE } from '../src/entry.js'
 
-// A null size on the 1.0.x line is -1, written `-` (1.1's sizeIsNull, which
-// also reads a 0 beside a non-empty C4 ID as null, is not on this line).
+// A null size on the 1.0.x line is -1, written `-` (a sizeIsNull that also
+// reads a 0 beside a non-empty C4 ID as null is not on this line).
 const sizeIsNull = (e: Entry) => !(e.size >= 0)
 
 // Cross-implementation vector: a folded sequence with a null-size frame
@@ -18,8 +18,8 @@ const sizeIsNull = (e: Entry) => !(e.size >= 0)
 //
 // The rule (SPECIFICATION.md "Media File Sequences"; c4 #155): a folded
 // sequence's size is the sum of its frames' sizes, and null if any frame's
-// size is null (on this line, written -; 1.1 also reads a 0 beside a C4
-// ID other than the empty content's as null). Ruled 2026-11-13 by the maintainer: "One
+// size is null (on this line, written -; reading a 0 beside a C4 ID other
+// than the empty content's as null too is not on this line). Ruled 2026-11-13 by the maintainer: "One
 // cannot use size as an expectation if there are nulls present, so we
 // must say nothing." Decided for the ports 2026-11-13 by the release lead;
 // reversible.

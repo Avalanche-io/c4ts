@@ -190,7 +190,7 @@ describe('a store c4ts wrote through 1.0.26', () => {
 // and c4 cat reads. Before a split and after one (the CLI splits at 4,096
 // objects; c4ts at a low threshold).
 // The Go reference CLI from C4_BIN (this line's CI installs none, and a
-// 1.0.x CLI fails the 1.1 finder's `c4 id -q` probe).
+// 1.0.x CLI prints nothing for the finder's `c4 id -q` probe).
 const GO_C4 = process.env.C4_BIN
 
 describe('the Go CLI and c4ts read each other', { timeout: 300_000 }, () => {

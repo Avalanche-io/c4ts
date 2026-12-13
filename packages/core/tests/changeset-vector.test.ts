@@ -13,7 +13,7 @@ import { scan } from '../src/scanner.js'
 // every patch writer, given each step's old and new states, writes that
 // step's changeset byte for byte, and every chain reader resolves the step's
 // chain to its new state. c4ts writes a changeset as c4 diff does. On the
-// 1.0.x line the encoder drops a base line (keeping it is c4 #145, 1.1), so
+// 1.0.x line the encoder drops a base line (keeping it, c4 #145, is not on this line), so
 // the old state's C4 ID is printed before the encoded patch, as core
 // release/1.0.27's c4 diff does.
 
