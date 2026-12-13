@@ -35,7 +35,7 @@ function looksLikeC4m(text: string): boolean {
  * @deprecated Since 1.0.27 nothing in c4ts identifies, stores, scans,
  * verifies or reconciles a re-rendered form: a file's C4 ID is its bytes.
  * This returns text, not an ID, and is kept for code built against 1.0.26;
- * it is removed in 1.1. For a description's ID use
+ * it is to be removed in a later release. For a description's ID use
  * `(await Manifest.parse(text)).computeC4ID()`.
  */
 export async function tryCanonicalizeC4m(data: Uint8Array): Promise<Uint8Array | null> {
@@ -68,7 +68,7 @@ export async function tryCanonicalizeC4m(data: Uint8Array): Promise<Uint8Array |
  * listing's, which is the description ID only for a flat tree). A file's
  * C4 ID summons exactly that file, and c4m text is no exception.
  *
- * @deprecated Use `identifyBytes`, which this now is; removed in 1.1. For
+ * @deprecated Use `identifyBytes`, which this now is; to be removed in a later release. For
  * the ID of the description a c4m text holds use
  * `(await Manifest.parse(text)).computeC4ID()`.
  */
