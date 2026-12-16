@@ -341,6 +341,8 @@ const result = await reconcileApply(plan, fs, '/output', store, {
 // result: { created, updated, removed, skipped, errors }
 ```
 
+A file apply removes or writes over whose bytes would be in the result nowhere (its C4 ID is among none of the manifest's files, or it can't be read) is kept first: its bytes are put in `store` and read back before the first change. With no store, such a run changes nothing and throws, naming the files, unless you pass `withoutKeeping: true` in the options (also accepted by `Workspace.checkout`). Renames, swaps and renumbers lose no bytes and need neither.
+
 ### Workspace
 
 Declarative directory management. Ties a directory (via `FileSystem`) to a `Store` for checkout, snapshot, reset, and diff operations. Generic over `FileSystem` and `Store` -- works in browser, Node, or memory.
