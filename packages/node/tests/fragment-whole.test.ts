@@ -1,13 +1,14 @@
 import { describe, it, expect, afterAll } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join as nativeJoin, posix } from 'node:path'
 import { NodeFS } from '../src/node-fs.js'
 import { Manifest } from '../../core/src/manifest.js'
 import { MemoryFS } from '../../core/src/memory-fs.js'
 import { MemoryStore } from '../../core/src/memory-store.js'
 import { ObservableManifest } from '../../core/src/observable.js'
 import { encode } from '../../core/src/encoder.js'
+import { decode } from '../../core/src/decoder.js'
 import { diff, merge, applyPatch, patchDiff } from '../../core/src/diff.js'
 import { plan, apply } from '../../core/src/reconcile.js'
 import { Workspace } from '../../core/src/workspace.js'
@@ -46,7 +47,12 @@ afterAll(async () => {
   for (const d of temps) await rm(d, { recursive: true, force: true })
 })
 
-async function write(fs: FileSystem, root: string, files: Record<string, string>): Promise<string> {
+// MemoryFS paths are '/'-separated on every platform; NodeFS takes the
+// platform's own. Through c5da497 the MemoryFS world was built with the
+// platform's join, so on Windows its paths were single names holding '\\'.
+type Join = (...parts: string[]) => string
+
+async function write(fs: FileSystem, root: string, files: Record<string, string>, join: Join): Promise<string> {
   await fs.mkdir(root, { recursive: true })
   for (const [rel, text] of Object.entries(files)) {
     const p = join(root, rel)
@@ -62,6 +68,7 @@ const whole = async (fs: FileSystem, root: string) => encode(await scan(fs, root
 
 interface World {
   fs: FileSystem
+  join: Join
   store: MemoryStore
   a: Manifest
   b: Manifest
@@ -73,18 +80,19 @@ interface World {
 
 async function world(kind: 'NodeFS' | 'MemoryFS'): Promise<World> {
   const fs: FileSystem = kind === 'NodeFS' ? new NodeFS() : new MemoryFS()
+  const join: Join = kind === 'NodeFS' ? nativeJoin : posix.join
   const root = kind === 'NodeFS' ? await mkdtemp(join(tmpdir(), 'c4ts-frag-')) : '/w'
   if (kind === 'NodeFS') temps.push(root)
   const store = new MemoryStore()
-  const a = await scan(fs, await write(fs, join(root, 'A'), A_FILES), { store })
-  const b = await scan(fs, await write(fs, join(root, 'B'), B_FILES), { store })
+  const a = await scan(fs, await write(fs, join(root, 'A'), A_FILES, join), { store })
+  const b = await scan(fs, await write(fs, join(root, 'B'), B_FILES, join), { store })
   const { oldID, patch } = await patchDiff(a, b)
   const text = `${oldID.toString()}\n${encode(patch)}`
   const frag = await Manifest.parse(text)
   expect(frag.base?.toString()).toBe((await a.computeC4ID()).toString())
   let n = 0
-  const fresh = async () => write(fs, join(root, `dest${n++}`), A_FILES)
-  return { fs, store, a, b, frag, text, root, fresh }
+  const fresh = async () => write(fs, join(root, `dest${n++}`), A_FILES, join)
+  return { fs, join, store, a, b, frag, text, root, fresh }
 }
 
 async function refused(run: () => unknown): Promise<string> {
@@ -159,7 +167,7 @@ for (const kind of ['NodeFS', 'MemoryFS'] as const) {
 
     it('pool refuses, writing nothing; no checkout can follow', async () => {
       const w = await world(kind)
-      const out = join(w.root, 'pool')
+      const out = w.join(w.root, 'pool')
       namesBase(await refused(() => pool(w.frag, out, w.fs, w.store)), w, 'pool')
       await expect(w.fs.stat(out)).rejects.toThrow()
     })
@@ -234,8 +242,8 @@ const READERS: Record<string, [string, (m: Manifest, w: World) => unknown]> = {
   'merge (base)': ['merge', (m, w) => merge(m, w.a, w.b)],
   'merge (local)': ['merge', (m, w) => merge(w.a, m, w.b)],
   'merge (remote)': ['merge', (m, w) => merge(w.a, w.a, m)],
-  verify: ['verify', (m, w) => verify(m, w.fs, join(w.root, 'B'))],
-  pool: ['pool', (m, w) => pool(m, join(w.root, 'pool2'), w.fs, w.store)],
+  verify: ['verify', (m, w) => verify(m, w.fs, w.join(w.root, 'B'))],
+  pool: ['pool', (m, w) => pool(m, w.join(w.root, 'pool2'), w.fs, w.store)],
   'ObservableManifest.computeC4ID': ['computeC4ID', m => new ObservableManifest(m).computeC4ID()],
   'ObservableManifest.has': ['has', m => new ObservableManifest(m).has('two.txt')],
   'ObservableManifest.filter': ['filter', m => new ObservableManifest(m).filter(() => true)],
@@ -279,3 +287,28 @@ describe('every public reader of a manifest as a tree refuses a fragment, naming
   })
 })
 
+// A c4m holding CR is refused, as core refuses it ("line N: CR (0x0D) not
+// allowed"), whether every line ends CRLF, one line holds only CR, or only
+// the last line ends CR. The texts are built here, so this runs alike on
+// every platform. Through the 1.0.28 gate a line holding only CR was
+// skipped as blank, and the rest was read.
+describe('a c4m holding CR is refused, naming the line', () => {
+  it('a fragment, a whole c4m and a base followed by a fragment', async () => {
+    const w = await world('MemoryFS')
+    const texts = { fragment: w.text, whole: w.a.encode(), chain: w.a.encode() + w.text }
+    for (const [name, text] of Object.entries(texts)) {
+      const lines = text.split('\n').length - 1
+      const forms: Record<string, [string, number]> = {
+        CRLF: [text.replace(/\n/g, '\r\n'), 1],
+        'a line holding only CR': [text.replace('\n', '\n\r\n'), 2],
+        'CR on the last line only': [text.replace(/\n$/, '\r\n'), lines],
+      }
+      for (const [form, [crText, line]] of Object.entries(forms)) {
+        for (const read of [decode, Manifest.parse]) {
+          const err = await refused(() => read(crText))
+          expect(err, `${name}, ${form}`).toContain(`line ${line}: CR (0x0D) not allowed`)
+        }
+      }
+    }
+  })
+})
