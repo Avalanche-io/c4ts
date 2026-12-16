@@ -13,6 +13,7 @@ import {
   InvalidEntryError,
   DuplicatePathError,
   PathTraversalError,
+  PatchIDMismatchError,
 } from './errors.js'
 import { decode, type DecodeResult } from './decoder.js'
 import { encode } from './encoder.js'
@@ -29,6 +30,47 @@ interface TreeIndex {
 }
 
 /** C4M Manifest — a self-contained description of a filesystem. */
+/**
+ * Each chain decode resolved, kept so Manifest.parse uses it rather than
+ * resolving the sections a second time.
+ */
+const resolvedChains = new WeakMap<DecodeResult, Manifest>()
+
+/**
+ * Resolve a decoded chain's sections in order, checking each checkpoint
+ * first: the bare C4 ID before a section names the state the sections
+ * before it make, and one naming any other state is refused with
+ * PatchIDMismatchError, naming the C4 ID on that line and the state made.
+ * lines holds the line of each checkpoint, for the error. Internal: decode
+ * calls it, and Manifest.parse reuses its result. Through 1.0.27 the
+ * checkpoints were recorded and never compared, so a patch made for one
+ * state was applied after another.
+ */
+export async function resolveCheckedSections(result: DecodeResult, lines: number[]): Promise<Manifest> {
+  let accumulated = new Manifest()
+  accumulated.version = result.version
+  accumulated.base = result.base
+  accumulated.entries = result.sections[0] ?? []
+  accumulated.rangeData = rangeDataFor(accumulated.entries, result.rangeData)
+
+  for (let i = 0; i < result.patchBoundaries.length; i++) {
+    const named = result.patchBoundaries[i]
+    const made = await accumulated.computeC4ID()
+    if (!made.equals(named)) {
+      throw new PatchIDMismatchError(lines[i] ?? 0, named.toString(), made.toString())
+    }
+    const patchSection = result.sections[i + 1]
+    if (patchSection && patchSection.length > 0) {
+      const patchManifest = new Manifest()
+      patchManifest.entries = patchSection
+      accumulated = applyPatch(accumulated, patchManifest)
+      accumulated.rangeData = rangeDataFor(accumulated.entries, result.rangeData)
+    }
+  }
+  resolvedChains.set(result, accumulated)
+  return accumulated
+}
+
 export class Manifest {
   version: string = '1.0'
   base: C4ID | null = null
@@ -46,30 +88,10 @@ export class Manifest {
   static async parse(text: string): Promise<Manifest> {
     const result = await decode(text)
 
-    // If there are patch boundaries, apply patch semantics.
-    // Boundary IDs are block links (the ID of the previous block) — recorded
-    // but not verified, making this O(1) instead of O(n).
+    // Patch sections: decode has already resolved them, checking each
+    // checkpoint against the state the sections before it make.
     if (result.patchBoundaries.length > 0) {
-      // First section is the base entries
-      let accumulated = new Manifest()
-      accumulated.version = result.version
-      accumulated.base = result.base
-      accumulated.entries = result.sections[0] ?? []
-      accumulated.rangeData = rangeDataFor(accumulated.entries, result.rangeData)
-
-      // Apply each patch section in sequence
-      for (let i = 0; i < result.patchBoundaries.length; i++) {
-        // The next section (i+1) contains patch entries
-        const patchSection = result.sections[i + 1]
-        if (patchSection && patchSection.length > 0) {
-          const patchManifest = new Manifest()
-          patchManifest.entries = patchSection
-          accumulated = applyPatch(accumulated, patchManifest)
-          accumulated.rangeData = rangeDataFor(accumulated.entries, result.rangeData)
-        }
-      }
-
-      return accumulated
+      return resolvedChains.get(result) ?? resolveCheckedSections(result, [])
     }
 
     // Non-patch mode: simple assembly

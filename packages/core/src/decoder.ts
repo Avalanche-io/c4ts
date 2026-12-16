@@ -14,7 +14,7 @@ import {
   InvalidEntryError,
   EmptyPatchError,
 } from './errors.js'
-import type { Manifest } from './manifest.js'
+import { resolveCheckedSections } from './manifest.js'
 
 const C4_ID_PATTERN = /^c4[1-9A-HJ-NP-Za-km-z]{88}$/
 const SEQUENCE_PATTERN = /\[[\d,:-]+\]/
@@ -515,6 +515,7 @@ export async function decode(text: string): Promise<DecodeResult> {
   let section: Entry[] = []
   let firstLine = true
   let patchMode = false
+  const checkpointLines: number[] = [] // the line of each patch boundary
 
   for (const rawLine of lines) {
     lineNum++
@@ -550,6 +551,7 @@ export async function decode(text: string): Promise<DecodeResult> {
         // Save the current section and the boundary ID
         result.sections.push(section)
         result.patchBoundaries.push(id)
+        checkpointLines.push(lineNum)
         section = []
         patchMode = true
       }
@@ -596,6 +598,15 @@ export async function decode(text: string): Promise<DecodeResult> {
     for (const s of result.sections) {
       result.entries.push(...s)
     }
+  }
+
+  // Each checkpoint (a bare C4 ID after entries) must name the state the
+  // sections before it make: the sections are resolved here, in order, and
+  // one that names another state is refused with PatchIDMismatchError, so
+  // decode, loads and Manifest.parse give one answer. Through 1.0.27 the
+  // checkpoints were recorded and never compared.
+  if (patchMode && !result.base) {
+    await resolveCheckedSections(result, checkpointLines)
   }
 
   return result
