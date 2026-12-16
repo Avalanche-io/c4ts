@@ -386,8 +386,8 @@ async function countFiles(dir: string): Promise<number> {
  * one store made of several, is refused, naming them, and so is an S3
  * store. In the config file a store is an absolute path, a path under ~/
  * ('~' alone is the home folder) or an s3:// address; any other value is
- * refused. In C4_STORE a leading '~/' is the home folder too, and any other
- * relative path is relative to where the program runs.
+ * refused. In C4_STORE '~' and a leading '~/' are the home folder too, and
+ * any other relative path is relative to where the program runs.
  * With none configured it throws and creates nothing, as c4py's open_store
  * does. Through 1.0.27 it created ~/.c4/store, silently, and used
  * it, and took a comma-separated C4_STORE as one path.
@@ -404,6 +404,7 @@ export async function openStore(path?: string): Promise<TreeStore> {
     if (one.startsWith('s3://')) {
       throw new Error(`C4_STORE names an S3 store (${envStore}), which c4ts can't open; pass a path to openStore()`)
     }
+    if (one === '~') return new TreeStore(home())
     return new TreeStore(one.startsWith('~/') ? join(home(), one.slice(2)) : one)
   }
   const { file, stores } = await configuredStores()

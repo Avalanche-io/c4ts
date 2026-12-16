@@ -85,9 +85,11 @@ describe('openStore', () => {
     }
   })
 
-  it("C4_STORE '~/…' is under the home folder; another relative path stays relative to where it runs", async () => {
+  it("C4_STORE '~' and '~/…' are the home folder; another relative path stays relative to where it runs", async () => {
     process.env.C4_STORE = '~/e'
     expect((await openStore()).path).toBe(join(home, 'e'))
+    process.env.C4_STORE = '~'
+    expect((await openStore()).path).toBe(home)
     process.env.C4_STORE = 'rel/store'
     expect((await openStore()).path).toBe('rel/store')
   })
