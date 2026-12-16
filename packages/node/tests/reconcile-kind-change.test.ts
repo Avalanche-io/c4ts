@@ -29,11 +29,10 @@ import { scan } from '../../core/src/scanner.js'
 // The trees are the ones the Go reference's kind-change check uses: t0
 // holds a file x and keep; t1 holds a folder x/ with y in it and the same
 // keep, all at settled times. The plan order is pinned on both filesystems.
-// Removing a file through NodeFS still fails (Node's rm rejects
-// `recursive: undefined`; a separate, held change), so a round trip that
-// removes a file is shown on MemoryFS; on NodeFS each such case pins that
-// the destination is left as it was. Folder -> file with an empty folder
-// removes no file, and round-trips on both.
+// Every case round-trips on both filesystems. (Until 1.0.28 removing a file
+// through NodeFS failed, since Node's rm rejected `recursive: undefined`, so
+// a round trip that removed a file was shown on MemoryFS only, and on NodeFS
+// such a case pinned that the destination was left as it was.)
 
 type Backend = { name: string; fs: FileSystem; root: () => Promise<string>; cleanup: () => Promise<void> }
 
@@ -119,17 +118,6 @@ async function reaches(b: Backend, start: Record<string, string>, target: Record
   return root
 }
 
-// On NodeFS a file can't be removed: the destination is left as it was.
-async function leftAsItWas(b: Backend, start: Record<string, string>, target: Record<string, string>) {
-  const { want, root, s } = await setup(b, start, target)
-  const before = await snapshot(b.fs, root)
-  const r = await apply(await plan(want, b.fs, root, s), b.fs, root, s)
-  expect(await snapshot(b.fs, root)).toEqual(before)
-  expect(r.removed).toBe(0)
-  expect(r.created).toBe(0)
-  return r.errors.map(e => e.path)
-}
-
 for (const b of backends) {
   describe(`reconcile changes a name's kind in one run (${b.name})`, () => {
     afterEach(() => b.cleanup())
@@ -159,19 +147,11 @@ for (const b of backends) {
     })
 
     it('a file becomes a folder of the same name', async () => {
-      if (b.name === 'NodeFS') {
-        expect(await leftAsItWas(b, T0, T1)).toContain('x')
-        return
-      }
       const root = await reaches(b, T0, T1)
       expect((await snapshot(b.fs, root))['x/y']).toBe(T1['x/y'])
     })
 
     it('a folder becomes a file of the same name', async () => {
-      if (b.name === 'NodeFS') {
-        expect(await leftAsItWas(b, T1, T0)).toContain('x/y')
-        return
-      }
       const root = await reaches(b, T1, T0)
       expect((await snapshot(b.fs, root)).x).toBe(T0.x)
     })
