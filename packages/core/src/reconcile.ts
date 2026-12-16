@@ -1,7 +1,7 @@
 import type { C4ID } from './id.js'
 import { identifyBytes } from './id.js'
 import type { FileSystem } from './filesystem.js'
-import { streamToBytes, bytesToStream, joinPath } from './filesystem.js'
+import { streamToBytes, bytesToStream, joinPath, FileNotFoundError } from './filesystem.js'
 import type { Store } from './store.js'
 import { type Manifest, EMPTY_LISTING_ID } from './manifest.js'
 import { type Entry, isDir, NULL_TIMESTAMP, timestampIsNull } from './entry.js'
@@ -42,7 +42,20 @@ export interface ReconcileResult {
 export interface ReconcileOptions {
   progress?: (op: ReconcileOpType, path: string, index: number, total: number) => void
   dryRun?: boolean
+  /**
+   * Go on, with no store, even though files would be removed or written
+   * over whose bytes would then be in the result nowhere (see apply). This
+   * is the caller saying, for this call, that losing them is meant. With a
+   * store the bytes are kept in it, and this has no effect.
+   */
+  withoutKeeping?: boolean
 }
+
+/**
+ * The C4 ID of every file each plan's target holds, kept beside the plan so
+ * apply can tell which bytes it would lose.
+ */
+const planTargetIDs = new WeakMap<ReconcilePlan, Set<string>>()
 
 /**
  * Plan reconciliation: determine what operations are needed to make
@@ -168,7 +181,9 @@ export async function plan(
     operations.push(create)
   }
 
-  return { operations, missing, skipped, directories }
+  const result = { operations, missing, skipped, directories }
+  planTargetIDs.set(result, new Set([...desired.values()].flatMap(e => (e.c4id ? [e.c4id.toString()] : []))))
+  return result
 }
 
 /**
@@ -188,6 +203,11 @@ export async function apply(
   // file was a ContentNotFoundError in the result. plan, the dry run, still
   // returns missing so the caller can fetch it.
   refuseMissing(reconcilePlan)
+
+  // No file's bytes are lost unless the caller says so for this call: kept
+  // in the store and read back from it before the first change, or, with
+  // no store, refused here, before any change, unless withoutKeeping.
+  await keepLostBytes(reconcilePlan, fs, rootPath, store, options)
 
   const result: ReconcileResult = {
     created: 0,
@@ -389,6 +409,83 @@ function refuseIncomplete(manifest: Manifest): void {
 }
 
 /** Refuse a plan whose content the store doesn't hold, naming each ID and path. */
+/**
+ * A file's bytes are lost when apply would remove the file or write other
+ * bytes over it and its C4 ID is among none of the target's files, or when
+ * it can't be read, since then nothing says where else its bytes are. This
+ * is the meaning the Go reference's c4 patch gives "lost". Bytes the target
+ * holds at another path are not lost: a rename, swap, renumber or rotation
+ * writes them from the store.
+ *
+ * With a store, every lost file's bytes are put in it and read back from it
+ * before the first change; one that can't be read, stored or read back
+ * stops the run, naming it. With no store, a run that would lose bytes is
+ * refused, naming the files, unless options.withoutKeeping says to go on.
+ * Through 1.0.27 apply kept nothing.
+ */
+async function keepLostBytes(
+  reconcilePlan: ReconcilePlan,
+  fs: FileSystem,
+  rootPath: string,
+  store?: Store,
+  options?: ReconcileOptions,
+): Promise<void> {
+  let targetIDs = planTargetIDs.get(reconcilePlan)
+  if (!targetIDs) {
+    // A plan built by hand: the content its creates and updates write.
+    targetIDs = new Set(reconcilePlan.operations.flatMap(op => (op.entry?.c4id ? [op.entry.c4id.toString()] : [])))
+  }
+  const lost: Array<{ path: string; bytes: Uint8Array | null }> = []
+  for (const op of reconcilePlan.operations) {
+    if (op.type !== 'remove' && op.type !== 'update') continue
+    let bytes: Uint8Array
+    try {
+      bytes = await streamToBytes(await fs.readFile(joinPath(rootPath, op.path)))
+    } catch (err) {
+      if (err instanceof FileNotFoundError) continue // nothing there to lose
+      lost.push({ path: op.path, bytes: null }) // can't be read
+      continue
+    }
+    const id = (await identifyBytes(bytes)).toString()
+    if (op.type === 'update' && id === op.entry?.c4id?.toString()) continue // already the target's bytes
+    if (!targetIDs.has(id)) lost.push({ path: op.path, bytes })
+  }
+  if (lost.length === 0 || (!store && options?.withoutKeeping)) return
+
+  const names = (files: Array<{ path: string }>): string => {
+    const shown = files.slice(0, 5).map(f => f.path).join(', ')
+    return files.length > 5 ? `${shown} and ${files.length - 5} more` : shown
+  }
+  if (!store) {
+    throw new C4Error(
+      `nothing was written or removed: the bytes of ${lost.length} ${lost.length === 1 ? 'file' : 'files'} would be lost ` +
+        `(${names(lost)}): removed or written over, with no copy left in the result. ` +
+        'Pass a store to keep them, or withoutKeeping: true to go on without keeping them.',
+    )
+  }
+  const notKept: Array<{ path: string }> = []
+  for (const f of lost) {
+    if (!f.bytes) {
+      notKept.push(f)
+      continue
+    }
+    try {
+      const id = await store.put(f.bytes)
+      const back = await streamToBytes(await store.get(id))
+      if (!(await identifyBytes(back)).equals(id)) throw new Error('read back other bytes')
+    } catch {
+      notKept.push(f)
+    }
+  }
+  if (notKept.length > 0 && !options?.withoutKeeping) {
+    throw new C4Error(
+      `nothing was written or removed: the bytes of ${notKept.length} ${notKept.length === 1 ? 'file' : 'files'} ` +
+        `could not be kept in the store (${names(notKept)}): unreadable, or not stored and read back. ` +
+        'Pass withoutKeeping: true to go on without keeping them.',
+    )
+  }
+}
+
 function refuseMissing(reconcilePlan: ReconcilePlan): void {
   if (reconcilePlan.missing.length === 0) return
   const missing = new Set(reconcilePlan.missing)

@@ -31,6 +31,8 @@ export interface WorkspaceStatus {
 export interface CheckoutOptions {
   progress?: (op: string, path: string, index: number, total: number) => void
   dryRun?: boolean
+  /** As ReconcileOptions.withoutKeeping: go on even where a file's bytes can't be kept. */
+  withoutKeeping?: boolean
 }
 
 export interface SnapshotOptions {
@@ -97,6 +99,7 @@ export class Workspace {
 
     const result = await apply(p, this.fs, this.rootPath, this.store, {
       progress: options?.progress,
+      withoutKeeping: options?.withoutKeeping,
     })
 
     // Persist state
