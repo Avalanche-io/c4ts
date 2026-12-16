@@ -126,7 +126,7 @@ export async function plan(
       if (stat.isDirectory) {
         // A folder where the file goes: created after the folder is
         // emptied and removed (Phase 3).
-        if (entry.c4id && store && !(await store.has(entry.c4id))) {
+        if (entry.c4id && (!store || !(await store.has(entry.c4id)))) {
           missing.push(entry.c4id.toString())
         }
         afterRmdir.set(path, { type: 'create', path, entry })
@@ -138,8 +138,9 @@ export async function plan(
         if (actualId.equals(entry.c4id)) {
           skipped.push(path)
         } else {
-          // Check store has the content
-          if (store && !(await store.has(entry.c4id))) {
+          // Check the store has the content. With no store, no content
+          // can be read, so it is missing.
+          if (!store || !(await store.has(entry.c4id))) {
             missing.push(entry.c4id.toString())
           }
           operations.push({ type: 'update', path, entry })
@@ -149,7 +150,7 @@ export async function plan(
       }
     } catch {
       // File doesn't exist — create it
-      if (entry.c4id && store && !(await store.has(entry.c4id))) {
+      if (entry.c4id && (!store || !(await store.has(entry.c4id)))) {
         missing.push(entry.c4id.toString())
       }
       operations.push({ type: 'create', path, entry })
@@ -207,8 +208,10 @@ export async function apply(
   // never has to read a result's errors to learn the run did nothing.
   // Through 1.0.26 every operation ran, removals included, and each missing
   // file was a ContentNotFoundError in the result. plan, the dry run, still
-  // returns missing so the caller can fetch it.
-  refuseMissing(reconcilePlan)
+  // returns missing so the caller can fetch it. With no store, no file the
+  // run would write can be written, and the refusal says so: through 1.0.27
+  // such a run wrote no file and reported the creates and updates done.
+  refuseMissing(reconcilePlan, store)
 
   // No file's bytes are lost unless the caller says so for this call: kept
   // in the store and read back from it before the first change, or, with
@@ -493,7 +496,7 @@ async function keepLostBytes(
   }
 }
 
-function refuseMissing(reconcilePlan: ReconcilePlan): void {
+function refuseMissing(reconcilePlan: ReconcilePlan, store?: Store): void {
   if (reconcilePlan.missing.length === 0) return
   const missing = new Set(reconcilePlan.missing)
   const lines: string[] = []
@@ -502,6 +505,13 @@ function refuseMissing(reconcilePlan: ReconcilePlan): void {
     if ((op.type === 'create' || op.type === 'update') && id && missing.has(id)) {
       lines.push(`  ${op.path}: ${id}`)
     }
+  }
+  if (!store) {
+    throw new C4Error(
+      `nothing was written or removed: no store was given, and c4ts reads a file's content only from a store, ` +
+        `so the ${lines.length} ${lines.length === 1 ? 'entry' : 'entries'} this run would write can't be written:\n` +
+        lines.join('\n'),
+    )
   }
   throw new C4Error(
     `nothing was written or removed: missing content for ${lines.length} entries:\n` + lines.join('\n'),

@@ -118,27 +118,34 @@ for (const b of backends) {
 
       const m2 = await target(b.fs, joinPath(root, 'R'), { y: 'X\n' })
       const D2 = await write(b.fs, joinPath(root, 'D2'), { x: 'X\n' })
-      await expect(apply(await plan(m2, b.fs, D2), b.fs, D2)).rejects.toThrow('missing content')
+      await expect(apply(await plan(m2, b.fs, D2), b.fs, D2)).rejects.toThrow('no store was given')
       expect(await read(b.fs, D2)).toEqual({ x: 'X\n' })
     })
 
-    // With no store apply can't get any file's content, so a run that needs
-    // content (a create or an overwrite) is refused before any change, as
-    // missing content, naming each: nothing is written and nothing reported
-    // done. Through 1.0.27 such a run wrote no file and reported the
-    // creates and updates done, errors 0.
-    it('with no store, a run that needs content is refused as missing content, even under withoutKeeping', async () => {
+    // c4ts reads a file's content only from a store, so with no store a run
+    // that would write a file (a create or an overwrite) is refused before
+    // any change, saying no store was given and naming each entry: nothing
+    // is written and nothing reported done. Content absent from a store
+    // that was given is "missing content". Through 1.0.27 a no-store run
+    // wrote no file and reported the creates and updates done, errors 0.
+    it('with no store, a run that would write a file is refused, saying no store was given, even under withoutKeeping', async () => {
       const root = await b.root()
       const m = await target(b.fs, root, { a: 'same\n', b: 'new-b\n', c: 'new-c\n' })
       const D = await write(b.fs, joinPath(root, 'D'), { a: 'same\n', b: 'old-b\n' })
       for (const opts of [{}, { withoutKeeping: true }]) {
         const p = await plan(m, b.fs, D)
         const err = await apply(p, b.fs, D, undefined, opts).then(() => null, e => e)
-        expect(String(err?.message)).toContain('missing content')
+        expect(String(err?.message)).toContain('no store was given')
+        expect(String(err?.message)).not.toContain('missing content')
         expect(String(err?.message)).toContain('b:')
         expect(String(err?.message)).toContain('c:')
         expect(await read(b.fs, D)).toEqual({ a: 'same\n', b: 'old-b\n' })
       }
+      // A store that was given and lacks the content: "missing content".
+      const empty = new MemoryStore()
+      const err = await apply(await plan(m, b.fs, D, empty), b.fs, D, empty).then(() => null, e => e)
+      expect(String(err?.message)).toContain('missing content')
+      expect(await read(b.fs, D)).toEqual({ a: 'same\n', b: 'old-b\n' })
     })
 
     it('with no store, a run where every file is already right goes on, doing nothing', async () => {
