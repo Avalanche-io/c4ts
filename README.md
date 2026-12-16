@@ -136,7 +136,7 @@ const text = manifest.encode()
 const pretty = manifest.encode({ pretty: true, indentWidth: 2 })
 
 // Low-level decode/encode
-const result = await decode(c4mText) // returns { version, base, entries, rangeData }
+const result = await decode(c4mText) // returns { version, base, entries, rangeData }; base is set only for a message fragment
 const text2 = encode(manifest, { pretty: true })
 
 // Convenience aliases
@@ -205,11 +205,12 @@ const result = merge(base, local, remote)
 const { oldID, patch } = await patchDiff(oldManifest, newManifest)
 const patched = applyPatch(oldManifest, patch)
 
-// A c4m that opens with a bare C4 ID is a fragment: a patch over a base kept
-// elsewhere. Manifest.parse keeps the base's C4 ID in .base and encode writes
-// it back, but everything that reads it as a tree (computeC4ID, diff, filter,
-// merge, applyPatch, pool, reconcile, ...) refuses it, naming the base. Make
-// it whole by parsing the base's c4m followed by it (the C4 ID is checked):
+// A c4m that opens with a bare C4 ID is a message fragment: it describes no
+// tree by itself. Manifest.parse keeps its base's C4 ID in .base and encode
+// writes it back, but it must be made whole before it is applied or read as a
+// tree: computeC4ID, diff, filter, merge, applyPatch, pool, reconcile and the
+// rest refuse it, naming the base. Make it whole by parsing the base's c4m
+// followed by it (the base's C4 ID is checked):
 const whole = await Manifest.parse(baseText + fragmentText)
 ```
 
