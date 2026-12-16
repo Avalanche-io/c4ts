@@ -540,7 +540,8 @@ import { TreeStore, openStore } from '@avalanche-io/c4-node'
 // Explicit path
 const store = new TreeStore('/home/user/.c4/store')
 
-// Or use the default ($C4_STORE env, or ~/.c4/store)
+// Or the configured store ($C4_STORE, else the store line of ~/.c4/config);
+// with none configured it throws and creates nothing
 const store2 = await openStore()
 
 const id = await store.put(new TextEncoder().encode('hello'))

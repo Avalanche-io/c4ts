@@ -377,13 +377,53 @@ async function countFiles(dir: string): Promise<number> {
   }
 }
 
-/** Open the default content store (C4_STORE env or ~/.c4/store). */
+/**
+ * Open the configured content store: `path` when given, else C4_STORE, else
+ * the first `store` line of ~/.c4/config, as the c4 CLI and c4py read them.
+ * With none configured it throws and creates nothing, as c4py's open_store
+ * does. Through the 1.0.28 gate it created ~/.c4/store, silently, and used
+ * it, so content went to a store no other tool was told about.
+ */
 export async function openStore(path?: string): Promise<TreeStore> {
   if (path) return new TreeStore(path)
   const envStore = process.env.C4_STORE
   if (envStore) return new TreeStore(envStore)
-  const home = process.env.HOME ?? process.env.USERPROFILE ?? ''
-  const defaultPath = join(home, '.c4', 'store')
-  await mkdir(defaultPath, { recursive: true })
-  return new TreeStore(defaultPath)
+  const configured = await configuredStore()
+  if (configured) {
+    if (configured.startsWith('s3://')) {
+      throw new Error(`~/.c4/config names an S3 store (${configured}), which c4ts can't open; pass a path to openStore()`)
+    }
+    return new TreeStore(configured.startsWith('~/') ? join(home(), configured.slice(2)) : configured)
+  }
+  throw new Error('no content store configured: set C4_STORE=/path/to/store, or pass a path to openStore()')
+}
+
+function home(): string {
+  return process.env.HOME ?? process.env.USERPROFILE ?? ''
+}
+
+/**
+ * The first `store` value in ~/.c4/config, read as the c4 CLI reads it:
+ * "key = value" or "key value", blank lines and '#' lines skipped. Undefined
+ * when the file or the line is absent.
+ */
+async function configuredStore(): Promise<string | undefined> {
+  let text: string
+  try {
+    text = await readFile(join(home(), '.c4', 'config'), 'utf8')
+  } catch {
+    return undefined
+  }
+  for (const raw of text.split('\n')) {
+    const line = raw.trim()
+    if (line === '' || line.startsWith('#')) continue
+    const eq = line.indexOf('=')
+    const sp = line.indexOf(' ')
+    const cut = eq >= 0 ? eq : sp
+    if (cut < 0) continue
+    const key = line.slice(0, cut).trim()
+    const value = line.slice(cut + 1).trim()
+    if (key === 'store' && value !== '') return value
+  }
+  return undefined
 }

@@ -37,7 +37,8 @@ import { TreeStore, openStore } from '@avalanche-io/c4-node'
 // Explicit path
 const store = new TreeStore('/home/user/.c4/store')
 
-// Or use the default ($C4_STORE env, or ~/.c4/store)
+// Or the configured store ($C4_STORE, else the store line of ~/.c4/config);
+// with none configured it throws and creates nothing
 const store2 = await openStore()
 
 const id = await store.put(new TextEncoder().encode('hello'))
@@ -47,7 +48,7 @@ await store.remove(id)
 
 ### openStore
 
-Opens the default content store from `$C4_STORE` environment variable, or `~/.c4/store` if unset.
+Opens the configured content store: `$C4_STORE`, else the first `store` line of `~/.c4/config`, as the c4 CLI and c4py read them. With none configured it throws and creates nothing (through 1.0.28 it created and used `~/.c4/store`).
 
 ```typescript
 import { openStore } from '@avalanche-io/c4-node'
