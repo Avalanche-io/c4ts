@@ -1,5 +1,5 @@
 import { type Entry, isDir, canonicalEntry, createEntry } from './entry.js'
-import { Manifest, rangeDataFor, restateFolders, getDirectoryChildren, refuseFragment } from './manifest.js'
+import { Manifest, rangeDataFor, restateFolders, getDirectoryChildren, refuseFragment, byReference, walkPaths } from './manifest.js'
 import { C4Error } from './errors.js'
 
 /** Result of diffing two manifests. */
@@ -353,9 +353,44 @@ export interface PatchResult {
   patch: Manifest // Entries to apply
 }
 
+/**
+ * Refuse to write a patch that would have to look inside a folder carried
+ * by reference (a folder line with no children listed). patchDiff compares
+ * the children of a folder both sides hold, and c4ts reads no store for
+ * listings, so such a folder would be compared as if it were empty. Through
+ * 1.0.27 it was: given A in one-level form and B whole, the patch
+ * restated the subfolder's unchanged file, which reads as its removal, and
+ * A plus that patch was neither A nor B; between A whole and its own
+ * one-level form, the patch removed a file. Refused, naming each folder,
+ * when both sides hold the folder and they are not the same folder by
+ * reference (one C4 ID). A folder only one side holds is added or removed
+ * whole, by its line.
+ */
+function refuseBlind(oldManifest: Manifest, newManifest: Manifest): void {
+  const oldRef = byReference(oldManifest), newRef = byReference(newManifest)
+  const dirs = (m: Manifest) => new Set([...walkPaths(m)].filter(([, e]) => isDir(e)).map(([p]) => p))
+  const oldDirs = dirs(oldManifest), newDirs = dirs(newManifest)
+  const blind: string[] = []
+  for (const path of [...new Set([...oldRef.keys(), ...newRef.keys()])].sort()) {
+    if (!oldDirs.has(path) || !newDirs.has(path)) continue // added or removed whole
+    const a = oldRef.get(path), b = newRef.get(path)
+    if (a !== undefined && b !== undefined && a !== null && a === b) continue // the same folder by reference
+    const id = a !== undefined ? a : b
+    blind.push(`  ${path}: ${id ?? 'no C4 ID, size unknown'}`)
+  }
+  if (blind.length > 0) {
+    throw new C4Error(
+      `patchDiff can't look inside ${blind.length} folder${blind.length === 1 ? '' : 's'} carried by ` +
+        "reference (no children listed), and c4ts reads no store for listings; give both sides with " +
+        'their children listed:\n' + blind.join('\n'),
+    )
+  }
+}
+
 export async function patchDiff(oldManifest: Manifest, newManifest: Manifest): Promise<PatchResult> {
   refuseFragment(oldManifest, 'patchDiff')
   refuseFragment(newManifest, 'patchDiff')
+  refuseBlind(oldManifest, newManifest)
   const oldPaths = new Map<string, Entry>()
   for (const [path, entry] of oldManifest) oldPaths.set(path, entry)
   const newPaths = new Map<string, Entry>()

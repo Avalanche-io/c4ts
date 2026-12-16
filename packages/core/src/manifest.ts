@@ -106,6 +106,32 @@ export function* walkPaths(m: Manifest): Generator<[string, Entry]> {
 // it is no part of the API and no way round the fragment check.
 const PATHS = Symbol('paths')
 
+/**
+ * The folders `m` carries by reference, path -> stated C4 ID (null for none).
+ * A folder line with no children listed under it is carried by reference
+ * when its contents are unknown here: it has a C4 ID other than the empty
+ * listing's (its listing lives under that ID, in a store c4ts doesn't read),
+ * or no ID and a size other than 0 (nobody listed it). A folder written as
+ * empty (the empty listing's ID, or no ID and size 0) is not. Reads the
+ * lines (walkPaths); internal: not exported from the package.
+ */
+export function byReference(m: Manifest): Map<string, string | null> {
+  const out = new Map<string, string | null>()
+  const entries = m.entries
+  let i = 0
+  for (const [path, entry] of walkPaths(m)) {
+    const next = entries[i + 1]
+    i++
+    if (entry.isSequence || !isDir(entry)) continue
+    if (next && next.depth > entry.depth) continue // its children are listed
+    const id = entry.c4id ? entry.c4id.toString() : null
+    if (id === EMPTY_LISTING_ID) continue // written as empty
+    if (id === null && entry.size === 0) continue // observed empty, no ID computed
+    out.set(path, id)
+  }
+  return out
+}
+
 export class Manifest {
   version: string = '1.0'
   base: C4ID | null = null

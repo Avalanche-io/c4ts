@@ -3,7 +3,7 @@ import { identifyBytes } from './id.js'
 import type { FileSystem } from './filesystem.js'
 import { streamToBytes, bytesToStream, joinPath, FileNotFoundError } from './filesystem.js'
 import type { Store } from './store.js'
-import { type Manifest, EMPTY_LISTING_ID, walkPaths } from './manifest.js'
+import { type Manifest, byReference, walkPaths } from './manifest.js'
 import { type Entry, isDir, NULL_TIMESTAMP, timestampIsNull } from './entry.js'
 import { C4Error } from './errors.js'
 
@@ -371,24 +371,9 @@ function refuseIncomplete(manifest: Manifest): void {
         'c4ts reads from no store',
     )
   }
-  const entries = manifest.entries
   const folded: string[] = []
-  const byReference: string[] = []
-  let i = 0
-  for (const [path, entry] of walkPaths(manifest)) {
-    const next = entries[i + 1]
-    i++
-    if (entry.isSequence) {
-      folded.push(path)
-      continue
-    }
-    if (!isDir(entry)) continue
-    if (next && next.depth > entry.depth) continue // its children are listed
-    const id = entry.c4id ? entry.c4id.toString() : null
-    if (id === EMPTY_LISTING_ID) continue // written as empty
-    if (id === null && entry.size === 0) continue // observed empty, no ID computed
-    byReference.push(`  ${path}: ${id ?? 'no C4 ID, size unknown'}`)
-  }
+  for (const [path, entry] of walkPaths(manifest)) if (entry.isSequence) folded.push(path)
+  const unread = [...byReference(manifest)].map(([path, id]) => `  ${path}: ${id ?? 'no C4 ID, size unknown'}`)
   const files = new Set<string>()
   const folders: string[] = []
   for (const [path, entry] of walkPaths(manifest)) {
@@ -409,10 +394,10 @@ function refuseIncomplete(manifest: Manifest): void {
         folded.join(', '),
     )
   }
-  if (byReference.length > 0) {
+  if (unread.length > 0) {
     problems.push(
-      `${byReference.length} folders with no children listed, whose contents c4ts can't read:\n` +
-        byReference.join('\n'),
+      `${unread.length} folders with no children listed, whose contents c4ts can't read:\n` +
+        unread.join('\n'),
     )
   }
   if (problems.length > 0) {
