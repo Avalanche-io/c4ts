@@ -37,7 +37,7 @@ export class InvalidFlowTargetError extends C4Error {
 
 export class PatchIDMismatchError extends C4Error {
   constructor(line: number, got: string, want: string) {
-    super(`c4m: patch ID does not match prior content: line ${line}: got ${got}, want ${want}`)
+    super(`c4m: patch ID does not match prior content: line ${line}: it names ${got}; the sections before it make ${want}`)
     this.name = 'PatchIDMismatchError'
   }
 }

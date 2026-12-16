@@ -202,8 +202,8 @@ for (const kind of ['NodeFS', 'MemoryFS'] as const) {
       const w = await world(kind)
       const err = await refused(() => Manifest.parse(w.b.encode() + w.text))
       expect(err).toContain('patch ID does not match prior content')
-      expect(err).toContain(`got ${w.frag.base!.toString()}`) // the base the patch names
-      expect(err).toContain(`want ${(await w.b.computeC4ID()).toString()}`) // the state given
+      expect(err).toContain(`it names ${w.frag.base!.toString()}`) // the base the patch names
+      expect(err).toContain(`the sections before it make ${(await w.b.computeC4ID()).toString()}`) // the state given
     })
   })
 }
