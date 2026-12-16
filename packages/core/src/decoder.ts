@@ -16,7 +16,6 @@ import {
 } from './errors.js'
 import { resolveCheckedSections } from './manifest.js'
 
-const C4_ID_PATTERN = /^c4[1-9A-HJ-NP-Za-km-z]{88}$/
 const SEQUENCE_PATTERN = /\[[\d,:-]+\]/
 
 /** Check if a line is exactly a bare C4 ID (90 chars starting with "c4"). */
@@ -24,12 +23,23 @@ function isBareC4ID(s: string): boolean {
   return s.length === 90 && s[0] === 'c' && s[1] === '4'
 }
 
-/** Check if a line is an inline ID list (>90 chars, multiple of 90, all valid IDs). */
-function isInlineIDList(s: string): boolean {
+/**
+ * Check if a line is an inline ID list (>90 chars, multiple of 90, every
+ * 90-byte piece a C4 ID by the one parser). A line shaped as a list (every
+ * piece opening "c4") whose piece is not a C4 ID is refused, naming the piece
+ * and the parser's kind; through 1.0.27 a pattern let 88 digits
+ * naming 2^512 or more through, and the line was kept as an ID list.
+ */
+function isInlineIDList(s: string, lineNum: number): boolean {
   const n = s.length
   if (n <= 90 || n % 90 !== 0 || s[0] !== 'c' || s[1] !== '4') return false
+  for (let i = 0; i < n; i += 90) if (s.substring(i, i + 2) !== 'c4') return false
   for (let i = 0; i < n; i += 90) {
-    if (!C4_ID_PATTERN.test(s.substring(i, i + 90))) return false
+    try {
+      parseC4ID(s.substring(i, i + 90))
+    } catch (e) {
+      throw new InvalidEntryError(`line ${lineNum}: ID list, piece ${i / 90 + 1}: ${(e as Error).message}`)
+    }
   }
   return true
 }
@@ -531,7 +541,7 @@ export async function decode(text: string): Promise<DecodeResult> {
     if (trimmed === '') continue
 
     // Check for inline ID list
-    if (isInlineIDList(trimmed)) {
+    if (isInlineIDList(trimmed, lineNum)) {
       const encoder = new TextEncoder()
       const bytes = encoder.encode(trimmed)
       const id = await identifyBytes(bytes)

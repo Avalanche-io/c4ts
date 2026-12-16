@@ -49,16 +49,25 @@ export class EmptyPatchError extends C4Error {
   }
 }
 
+// A C4 ID's text is refused naming the first check that fails, in this
+// order: length, prefix, character N, range (the shared parse vector).
+
 export class BadIDLengthError extends C4Error {
   constructor(length: number) {
-    super(`c4 ids must be 90 characters long, input length ${length}`)
+    super(`not a C4 ID: length: ${length} bytes, a C4 ID is 90`)
     this.name = 'BadIDLengthError'
   }
 }
 
+/**
+ * The text's characters don't make a C4 ID: a byte outside the alphabet at
+ * `position`. The parser also throws it, its message naming which, when the
+ * first two bytes are not "c4" (prefix) and when 88 digits name 2^512 or
+ * more (range).
+ */
 export class BadIDCharError extends C4Error {
   constructor(position: number) {
-    super(`non c4 id character at position ${position}`)
+    super(`not a C4 ID: character ${position}: not a base-58 digit`)
     this.name = 'BadIDCharError'
   }
 }

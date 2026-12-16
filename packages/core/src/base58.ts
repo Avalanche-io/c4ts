@@ -24,23 +24,20 @@ export function encode(digest: Uint8Array): string {
   return chars.join("");
 }
 
-/** Decode an 88-character base58 string to a 64-byte digest. */
-export function decode(s: string): Uint8Array {
-  if (s.length !== 88) {
-    throw new Error(
-      `c4 base58 body must be 88 characters, got ${s.length}`
-    );
-  }
+/** The base-58 value of a byte, or 0xFF for a byte outside the alphabet. */
+export function digitOf(byte: number): number {
+  return lut[byte];
+}
 
+/**
+ * Decode 88 base-58 digit values (each 0..57, already checked, the number
+ * below 2^512) to a 64-byte digest. The checks are the parser's (id.ts).
+ */
+export function decodeDigits(digits: Uint8Array): Uint8Array {
   let num = 0n;
-  for (let i = 0; i < s.length; i++) {
-    const v = lut[s.charCodeAt(i)];
-    if (v === 0xff) {
-      throw new Error(`non c4 id character at position ${i}`);
-    }
-    num = num * base + BigInt(v);
+  for (let i = 0; i < digits.length; i++) {
+    num = num * base + BigInt(digits[i]);
   }
-
   const out = new Uint8Array(64);
   for (let i = 63; i >= 0 && num > 0n; i--) {
     out[i] = Number(num & 0xffn);

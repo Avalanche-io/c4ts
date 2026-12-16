@@ -1,4 +1,4 @@
-import { encode, decode } from "./base58.js";
+import { encode, decodeDigits, digitOf } from "./base58.js";
 import { BadIDLengthError, BadIDCharError } from "./errors.js";
 
 const digestLen = 64;
@@ -129,14 +129,61 @@ export async function identifyBytes(data: Uint8Array): Promise<C4ID> {
   return new C4ID(hash);
 }
 
-/** Parse a "c4..." string synchronously (base58 decode only, no hashing). */
+/** The largest C4 ID: the digest of 64 bytes of 0xff (tests pin it against the encoder). */
+export const MAX_C4ID =
+  "c467rpwLCuS5DGA8KGZXKsVQ7dnPb9goRLoKfgGbLfQg9WoLUgNY77E2jT11fem3coV9nAkguBACzrU1iyZM4B8roQ";
+const maxDigits = Uint8Array.from(MAX_C4ID.slice(2), (c) => digitOf(c.charCodeAt(0)));
+
+/**
+ * Parse a C4 ID, strictly. A C4 ID is exactly 90 bytes: "c4", then 88
+ * base-58 digits, left-padded with "1", naming a number below 2^512. The
+ * text is checked first, in this order, and the error names the first
+ * check that fails: length (BadIDLengthError), prefix, character N and
+ * range (BadIDCharError, its message naming which); then it is decoded. A
+ * string is measured as its UTF-8 bytes. This is c4ts's one ID parser: the
+ * decoder's ID fields, its bare-ID and ID-list lines, the store and the
+ * pool read ID text through it (the shared parse vector).
+ */
 export function parse(s: string): C4ID {
-  if (s.length !== idLen) {
-    throw new BadIDLengthError(s.length);
+  return new C4ID(parseBytes(idBytes(s)));
+}
+
+function idBytes(s: string): Uint8Array {
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0x80) return new TextEncoder().encode(s);
+    out[i] = c;
   }
-  if (s[0] !== "c" || s[1] !== "4") {
-    throw new BadIDCharError(0);
+  return out;
+}
+
+/** The exported BadIDCharError, its message naming the check (prefix or range). */
+function notID(position: number, detail: string): BadIDCharError {
+  const e = new BadIDCharError(position);
+  e.message = `not a C4 ID: ${detail}`;
+  return e;
+}
+
+/**
+ * The digest a C4 ID's bytes name, by the rules of parse. Internal: the
+ * parse vector's cases are bytes, some of them not UTF-8.
+ */
+export function parseBytes(b: Uint8Array): Uint8Array {
+  if (b.length !== idLen) throw new BadIDLengthError(b.length);
+  if (b[0] !== 0x63 || b[1] !== 0x34) throw notID(0, 'prefix: it does not begin "c4"');
+  const digits = new Uint8Array(88);
+  for (let i = 2; i < idLen; i++) {
+    const d = digitOf(b[i]);
+    if (d === 0xff) throw new BadIDCharError(i);
+    digits[i - 2] = d;
   }
-  const digest = decode(s.slice(2));
-  return new C4ID(digest);
+  // Fixed width: 2^512 or more is exactly digits that compare greater than
+  // the largest C4 ID's, digit by digit.
+  for (let i = 0; i < 88; i++) {
+    if (digits[i] === maxDigits[i]) continue;
+    if (digits[i] > maxDigits[i]) throw notID(i + 2, "range: its digits pass the largest C4 ID's, so it names 2^512 or more");
+    break;
+  }
+  return decodeDigits(digits);
 }

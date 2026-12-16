@@ -216,53 +216,90 @@ describe('C4ID class', () => {
 // 4. Parse edge cases
 // ---------------------------------------------------------------------------
 
+// 88 base58 digits reach past 2^512 (58^88 > 2^515); a digest is 64 bytes.
+// The largest digest parses; one more, and anything above, is refused, by
+// the suite's strict rule (core and every port from 1.0.28). Through 1.0.27
+// the high bits were dropped: 2^512 parsed as the nil ID and 'c4' + 88 'z's
+// as another.
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+const encodeValue = (n: bigint) => {
+  let s = ''
+  while (n > 0n) {
+    s = B58[Number(n % 58n)] + s
+    n /= 58n
+  }
+  return 'c4' + s.padStart(88, '1')
+}
+
+describe('parse at the 512-bit edge', () => {
+  it('the largest digest, 2^512 - 1, parses and round-trips', () => {
+    const top = encodeValue(2n ** 512n - 1n)
+    const id = parse(top)
+    expect(id.toString()).toBe(top)
+    expect(id.hex()).toBe('f'.repeat(128))
+  })
+
+  it('2^512 is refused, not read as the nil ID', () => {
+    expect(() => parse(encodeValue(2n ** 512n))).toThrow(/not a C4 ID: range:/)
+  })
+
+  it("'c4' + 88 'z's is refused", () => {
+    expect(() => parse('c4' + 'z'.repeat(88))).toThrow(/not a C4 ID: range:/)
+  })
+
+  it('an uppercase C4 prefix is refused', async () => {
+    const good = (await identifyBytes(new TextEncoder().encode('x'))).toString()
+    expect(() => parse('C4' + good.slice(2))).toThrow(/not a C4 ID: prefix:/)
+  })
+})
+
 describe('parse edge cases', () => {
   it('throws on wrong length (too short)', () => {
-    expect(() => parse('c4abc')).toThrow(/must be 90 characters/)
+    expect(() => parse('c4abc')).toThrow(/not a C4 ID: length:/)
   })
 
   it('throws on wrong length (too long)', () => {
     const tooLong = 'c4' + '1'.repeat(89)
-    expect(() => parse(tooLong)).toThrow(/must be 90 characters/)
+    expect(() => parse(tooLong)).toThrow(/not a C4 ID: length:/)
   })
 
   it('throws on empty string', () => {
-    expect(() => parse('')).toThrow(/must be 90 characters/)
+    expect(() => parse('')).toThrow(/not a C4 ID: length:/)
   })
 
   it('throws on invalid prefix', () => {
     // 90 chars but wrong prefix
     const bad = 'x4' + '1'.repeat(88)
-    expect(() => parse(bad)).toThrow(/non c4 id character at position 0/)
+    expect(() => parse(bad)).toThrow(/not a C4 ID: prefix:/)
   })
 
   it('throws on invalid prefix "c5"', () => {
     const bad = 'c5' + '1'.repeat(88)
-    expect(() => parse(bad)).toThrow(/non c4 id character at position 0/)
+    expect(() => parse(bad)).toThrow(/not a C4 ID: prefix:/)
   })
 
   it('throws on invalid base58 character (0)', () => {
     // '0' is not in the base58 alphabet
     const bad = 'c4' + '0'.repeat(88)
-    expect(() => parse(bad)).toThrow(/non c4 id character/)
+    expect(() => parse(bad)).toThrow(/not a C4 ID: character 2:/)
   })
 
   it('throws on invalid base58 character (O)', () => {
     // 'O' (uppercase letter O) is not in the base58 alphabet
     const bad = 'c4' + 'O'.repeat(88)
-    expect(() => parse(bad)).toThrow(/non c4 id character/)
+    expect(() => parse(bad)).toThrow(/not a C4 ID: character 2:/)
   })
 
   it('throws on invalid base58 character (I)', () => {
     // 'I' (uppercase letter I) is not in the base58 alphabet
     const bad = 'c4' + 'I'.repeat(88)
-    expect(() => parse(bad)).toThrow(/non c4 id character/)
+    expect(() => parse(bad)).toThrow(/not a C4 ID: character 2:/)
   })
 
   it('throws on invalid base58 character (l)', () => {
     // 'l' (lowercase letter L) is not in the base58 alphabet
     const bad = 'c4' + 'l'.repeat(88)
-    expect(() => parse(bad)).toThrow(/non c4 id character/)
+    expect(() => parse(bad)).toThrow(/not a C4 ID: character 2:/)
   })
 
   it('constructor throws on wrong digest length', () => {
