@@ -1,5 +1,6 @@
 import { type Entry, isDir, canonicalEntry, createEntry } from './entry.js'
-import { Manifest, rangeDataFor, restateFolders, getDirectoryChildren } from './manifest.js'
+import { Manifest, rangeDataFor, restateFolders, getDirectoryChildren, refuseFragment } from './manifest.js'
+import { C4Error } from './errors.js'
 
 /** Result of diffing two manifests. */
 export interface DiffResult {
@@ -10,6 +11,8 @@ export interface DiffResult {
 
 /** Compute the diff between two manifests. */
 export function diff(oldManifest: Manifest, newManifest: Manifest): DiffResult {
+  refuseFragment(oldManifest, 'diff')
+  refuseFragment(newManifest, 'diff')
   const result: DiffResult = { added: [], removed: [], modified: [] }
 
   // Build path maps
@@ -118,6 +121,7 @@ export function setMergeClock(clock: () => Date): void {
  * both versions of a file with two contents.
  */
 export function merge(base: Manifest, local: Manifest, remote: Manifest): MergeResult {
+  for (const m of [base, local, remote]) refuseFragment(m, 'merge')
   const byPath = (m: Manifest) => new Map<string, Entry>([...m])
   const bm = byPath(base), lm = byPath(local), rm = byPath(remote)
   const merged = new Map<string, Entry>()
@@ -273,6 +277,19 @@ function pathEntryName(p: string): string {
  * directory alone.
  */
 export function applyPatch(base: Manifest, patch: Manifest): Manifest {
+  refuseFragment(base, 'applyPatch')
+  // A patch that names its base (its first line a bare C4 ID) applies only
+  // onto that state, which this synchronous function can't check (c4ts
+  // hashes asynchronously): refused, naming the base. Parsing the base's
+  // c4m followed by the patch applies it, with the C4 ID checked. Through
+  // the 1.0.28 gate it was applied onto any state, unchecked.
+  if (patch.base) {
+    throw new C4Error(
+      `unresolved external base ${patch.base.toString()}: applyPatch can't check that a patch ` +
+        "naming a base is applied onto it; make it whole first (parse the base's c4m followed by " +
+        'this patch)',
+    )
+  }
   const result = base.copy()
 
   // Insertion-ordered path map of the base; sortEntries restores tree order.
@@ -337,6 +354,8 @@ export interface PatchResult {
 }
 
 export async function patchDiff(oldManifest: Manifest, newManifest: Manifest): Promise<PatchResult> {
+  refuseFragment(oldManifest, 'patchDiff')
+  refuseFragment(newManifest, 'patchDiff')
   const oldPaths = new Map<string, Entry>()
   for (const [path, entry] of oldManifest) oldPaths.set(path, entry)
   const newPaths = new Map<string, Entry>()

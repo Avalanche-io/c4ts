@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { Manifest } from '../src/manifest.js'
 import { encode } from '../src/encoder.js'
-import { merge, applyPatch, patchDiff } from '../src/diff.js'
+import { merge, patchDiff } from '../src/diff.js'
 
 // Cross-implementation vector: ID lists through merge, diff and patch
 // (2026-11-13). The shared contract lives in the Go reference repo at
@@ -111,14 +111,20 @@ describe('range data vector (operations)', () => {
     expect(await writtenPatch('folded.c4m', 'no-plate.c4m')).toBe(await load('remove.c4m'))
   })
 
+  // add.c4m and remove.c4m name their base (first line a bare C4 ID), so
+  // each is applied the one way c4ts checks: the base's c4m followed by the
+  // patch, parsed as one chain. applyPatch refuses a patch naming a base
+  // (it can't check the base's C4 ID synchronously; fragment-whole.test.ts).
+  const chain = async (base: string, patch: string) => Manifest.parse((await load(base)) + (await load(patch)))
+
   it('patch plain.c4m with add.c4m is folded.c4m', async () => {
-    const out = applyPatch(await parse('plain.c4m'), await parse('add.c4m'))
+    const out = await chain('plain.c4m', 'add.c4m')
     expect(out.rangeData.size).toBe(2)
     expect(encode(out)).toBe(await load('folded.c4m'))
   })
 
   it('patch folded.c4m with remove.c4m is no-plate.c4m: the removed range takes its list with it', async () => {
-    const out = applyPatch(await parse('folded.c4m'), await parse('remove.c4m'))
+    const out = await chain('folded.c4m', 'remove.c4m')
     expect(out.rangeData.size).toBe(1)
     expect(encode(out)).toBe(await load('no-plate.c4m'))
   })

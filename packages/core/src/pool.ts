@@ -3,7 +3,7 @@ import { parse as parseC4ID } from './id.js'
 import type { FileSystem } from './filesystem.js'
 import { joinPath, streamToBytes, bytesToStream } from './filesystem.js'
 import type { Store } from './store.js'
-import { Manifest } from './manifest.js'
+import { Manifest, refuseFragment } from './manifest.js'
 import { isDir } from './entry.js'
 
 /** Result of a pool (bundle) operation. */
@@ -41,6 +41,11 @@ export async function pool(
   store: Store,
   options?: PoolOptions,
 ): Promise<PoolResult> {
+  // A bundle of a fragment would lack its base's objects and, through the
+  // 1.0.28 gate, wrote the fragment without its base line, so the bundle's
+  // c4m read as the section alone, a whole tree. Refused, naming the base,
+  // before anything is written.
+  refuseFragment(manifest, 'pool')
   const name = options?.manifestName ?? 'manifest.c4m'
   const objectsDir = joinPath(outputDir, 'objects')
   let copied = 0

@@ -1,5 +1,5 @@
 import type { FileSystem } from './filesystem.js'
-import type { Manifest } from './manifest.js'
+import { type Manifest, refuseFragment } from './manifest.js'
 import { identifyBytes } from './id.js'
 import { isDir } from './entry.js'
 import { streamToBytes, joinPath, FileNotFoundError } from './filesystem.js'
@@ -38,6 +38,10 @@ export async function verify(
   rootPath: string,
   options?: VerifyOptions,
 ): Promise<VerifyReport> {
+  // A fragment describes no tree this can compare a folder with: refused,
+  // naming the base, as c4py's verify_tree refuses it. Through the 1.0.28
+  // gate its section was compared as the whole tree.
+  refuseFragment(manifest, 'verify')
   const ok: string[] = []
   const missing: string[] = []
   const corrupt: CorruptEntry[] = []

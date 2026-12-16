@@ -10,6 +10,7 @@ import {
   NULL_SIZE } from './entry.js'
 import { naturalLess } from './naturalsort.js'
 import {
+  C4Error,
   InvalidEntryError,
   DuplicatePathError,
   PathTraversalError,
@@ -69,6 +70,26 @@ export async function resolveCheckedSections(result: DecodeResult, lines: number
   }
   resolvedChains.set(result, accumulated)
   return accumulated
+}
+
+/**
+ * Refuse a fragment, naming its base. A c4m whose first line is a bare C4 ID
+ * is a fragment: a patch over a base kept elsewhere. It describes no tree by
+ * itself, and c4ts reads no store for the base, so a function that would
+ * read it as a tree, or build a new manifest from it, refuses it rather than
+ * take the patch for the whole tree. Parsing the base's c4m followed by the
+ * fragment makes it whole (the chain's checkpoint is checked). Internal: not
+ * exported from the package. Through the 1.0.28 gate filter, merge,
+ * patchDiff, pool, computeC4ID and the rest took a fragment for the tree of
+ * its section alone, and encode dropped its base line.
+ */
+export function refuseFragment(m: Manifest, what: string): void {
+  if (m.base) {
+    throw new C4Error(
+      `unresolved external base ${m.base.toString()}: ${what} can't use a c4m that is a patch ` +
+        "over a base; make it whole first (parse the base's c4m followed by this patch)",
+    )
+  }
 }
 
 export class Manifest {
@@ -136,6 +157,7 @@ export class Manifest {
    * such a line. It gives '', never text a reader would refuse, as in Go.
    */
   canonical(): string {
+    refuseFragment(this, 'canonical')
     if (this.entries.some(e => isPathName(e.name))) return ''
     // Find minimum depth
     let minDepth = -1
@@ -172,6 +194,7 @@ export class Manifest {
    * Go.
    */
   async computeC4ID(): Promise<C4ID> {
+    refuseFragment(this, 'computeC4ID')
     if (this.entries.some(e => isPathName(e.name))) return C4ID.nil()
     const copy = this.copy()
     copy.canonicalize()
@@ -182,6 +205,7 @@ export class Manifest {
 
   /** Derive null folder sizes from children; a folder's time is its own. */
   canonicalize(): void {
+    refuseFragment(this, 'canonicalize')
     propagateMetadata(this.entries)
   }
 
@@ -202,42 +226,54 @@ export class Manifest {
 
   /** Get entry by full path (e.g. "src/main.go"). */
   get(path: string): Entry | undefined {
+    refuseFragment(this, 'get')
     return this.ensureIndex().byPath.get(path)
   }
 
   /** Check if a path exists. */
   has(path: string): boolean {
+    refuseFragment(this, 'has')
     return this.ensureIndex().byPath.has(path)
   }
 
   /** Get entry by bare name. */
   getByName(name: string): Entry | undefined {
+    refuseFragment(this, 'getByName')
     return this.ensureIndex().byName.get(name)
   }
 
   /** Get the full path of an entry. */
   entryPath(e: Entry): string {
+    refuseFragment(this, 'entryPath')
     return this.ensureIndex().pathOf.get(e) ?? ''
   }
 
   /** Get direct children of a directory entry. */
   children(e: Entry): Entry[] {
+    refuseFragment(this, 'children')
     if (!isDir(e)) return []
     return this.ensureIndex().children.get(e) ?? []
   }
 
   /** Get parent of an entry. */
   parent(e: Entry): Entry | undefined {
+    refuseFragment(this, 'parent')
     return this.ensureIndex().parent.get(e)
   }
 
   /** Get root-level entries. */
   root(): Entry[] {
+    refuseFragment(this, 'root')
     return this.ensureIndex().root
   }
 
   /** Iterate all file entries with their full paths. */
-  *files(): Iterable<[string, Entry]> {
+  files(): Iterable<[string, Entry]> {
+    refuseFragment(this, 'files')
+    return this.walkFiles()
+  }
+
+  private *walkFiles(): Iterable<[string, Entry]> {
     const idx = this.ensureIndex()
     for (const entry of this.entries) {
       if (!isDir(entry)) {
@@ -247,7 +283,12 @@ export class Manifest {
   }
 
   /** Iterate all directory entries with their full paths. */
-  *directories(): Iterable<[string, Entry]> {
+  directories(): Iterable<[string, Entry]> {
+    refuseFragment(this, 'directories')
+    return this.walkDirectories()
+  }
+
+  private *walkDirectories(): Iterable<[string, Entry]> {
     const idx = this.ensureIndex()
     for (const entry of this.entries) {
       if (isDir(entry)) {
@@ -280,6 +321,7 @@ export class Manifest {
    * folder and a deeper file) silently under that folder.
    */
   filter(predicate: (path: string, entry: Entry) => boolean): Manifest {
+    refuseFragment(this, 'filter')
     const idx = this.ensureIndex()
     const paths = this.entries.map(e => idx.pathOf.get(e) ?? e.name)
     const present = new Set<string>()
@@ -309,6 +351,7 @@ export class Manifest {
 
   /** Find entries sharing the same C4 ID. */
   duplicates(): Map<string, string[]> {
+    refuseFragment(this, 'duplicates')
     const idx = this.ensureIndex()
     const idMap = new Map<string, string[]>()
     for (const entry of this.entries) {
@@ -333,6 +376,7 @@ export class Manifest {
 
   /** Summary string: "N files, M dirs, X bytes" */
   summary(): string {
+    refuseFragment(this, 'summary')
     let fileCount = 0
     let dirCount = 0
     let totalSize = 0
@@ -350,8 +394,18 @@ export class Manifest {
     return `${fileCount} files, ${dirCount} dirs, ${sizeStr}`
   }
 
-  /** Validate the manifest for structural errors. */
+  /**
+   * Validate the manifest for structural errors. A fragment (its base set)
+   * is never valid: it throws C4Error "fragment: …", naming the base.
+   * Through the 1.0.28 gate a fragment passed.
+   */
   validate(): void {
+    if (this.base) {
+      throw new C4Error(
+        `fragment: a patch over base ${this.base.toString()}, not a whole tree; ` +
+          "make it whole first (parse the base's c4m followed by this patch)",
+      )
+    }
     const seen = new Set<string>()
     const dirStack: string[] = []
 

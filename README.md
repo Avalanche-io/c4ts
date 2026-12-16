@@ -204,6 +204,13 @@ const result = merge(base, local, remote)
 // Patch operations
 const { oldID, patch } = await patchDiff(oldManifest, newManifest)
 const patched = applyPatch(oldManifest, patch)
+
+// A c4m that opens with a bare C4 ID is a fragment: a patch over a base kept
+// elsewhere. Manifest.parse keeps the base's C4 ID in .base and encode writes
+// it back, but everything that reads it as a tree (computeC4ID, diff, filter,
+// merge, applyPatch, pool, reconcile, ...) refuses it, naming the base. Make
+// it whole by parsing the base's c4m followed by it (the C4 ID is checked):
+const whole = await Manifest.parse(baseText + fragmentText)
 ```
 
 ### Content Store
@@ -546,10 +553,10 @@ c4ts is built on **interface-driven composition**. The two core interfaces -- `S
 
 This means the same code works across environments:
 
-| Component | Browser | Node.js | Testing |
-|-----------|---------|---------|---------|
-| **Store** | `IndexedDBStore` | `TreeStore` | `MemoryStore` |
-| **FileSystem** | `FileSystemAccessFS` | `NodeFS` | `MemoryFS` |
+| Component      | Browser              | Node.js     | Testing       |
+| -------------- | -------------------- | ----------- | ------------- |
+| **Store**      | `IndexedDBStore`     | `TreeStore` | `MemoryStore` |
+| **FileSystem** | `FileSystemAccessFS` | `NodeFS`    | `MemoryFS`    |
 
 The `ContentResolver` adds a third axis: multi-source content fetching with race and priority modes, accepting any `ContentSource` (stores, HTTP endpoints, peer connections).
 
