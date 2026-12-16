@@ -52,10 +52,11 @@ export interface ReconcileOptions {
 }
 
 /**
- * The C4 ID of every file each plan's target holds, kept beside the plan so
- * apply can tell which bytes it would lose.
+ * For each plan, the C4 ID of every file its target holds, and of every file
+ * the plan leaves in place (already the target's bytes), kept beside the
+ * plan so apply can tell which bytes it would lose.
  */
-const planTargetIDs = new WeakMap<ReconcilePlan, Set<string>>()
+const planTargetIDs = new WeakMap<ReconcilePlan, { all: Set<string>; inPlace: Set<string> }>()
 
 /**
  * Plan reconciliation: determine what operations are needed to make
@@ -182,7 +183,12 @@ export async function plan(
   }
 
   const result = { operations, missing, skipped, directories }
-  planTargetIDs.set(result, new Set([...desired.values()].flatMap(e => (e.c4id ? [e.c4id.toString()] : []))))
+  const idsOf = (entries: Iterable<Entry | undefined>) =>
+    new Set([...entries].flatMap(e => (e?.c4id ? [e.c4id.toString()] : [])))
+  planTargetIDs.set(result, {
+    all: idsOf(desired.values()),
+    inPlace: idsOf(skipped.map(p => desired.get(p))),
+  })
   return result
 }
 
@@ -415,7 +421,9 @@ function refuseIncomplete(manifest: Manifest): void {
  * it can't be read, since then nothing says where else its bytes are. This
  * is the meaning the Go reference's c4 patch gives "lost". Bytes the target
  * holds at another path are not lost: a rename, swap, renumber or rotation
- * writes them from the store.
+ * writes them from the store. With no store apply writes no file, so the
+ * result holds only the files already the target's: bytes are lost unless
+ * one of those holds them.
  *
  * With a store, every lost file's bytes are put in it and read back from it
  * before the first change; one that can't be read, stored or read back
@@ -430,11 +438,10 @@ async function keepLostBytes(
   store?: Store,
   options?: ReconcileOptions,
 ): Promise<void> {
-  let targetIDs = planTargetIDs.get(reconcilePlan)
-  if (!targetIDs) {
-    // A plan built by hand: the content its creates and updates write.
-    targetIDs = new Set(reconcilePlan.operations.flatMap(op => (op.entry?.c4id ? [op.entry.c4id.toString()] : [])))
-  }
+  const recorded = planTargetIDs.get(reconcilePlan)
+  // A plan built by hand: the content its creates and updates write.
+  const written = new Set(reconcilePlan.operations.flatMap(op => (op.entry?.c4id ? [op.entry.c4id.toString()] : [])))
+  const targetIDs = store ? (recorded?.all ?? written) : (recorded?.inPlace ?? new Set<string>())
   const lost: Array<{ path: string; bytes: Uint8Array | null }> = []
   for (const op of reconcilePlan.operations) {
     if (op.type !== 'remove' && op.type !== 'update') continue

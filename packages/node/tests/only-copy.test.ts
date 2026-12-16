@@ -105,6 +105,23 @@ for (const b of backends) {
       expect(await read(b.fs, D)).toEqual({ a: 'same\n' })
     })
 
+    // With no store apply writes no file, so bytes count as kept only where
+    // a file already the target's holds them: a duplicate's removal goes
+    // on; a rename, whose new name can't be written, is refused.
+    it('with no store, removing a duplicate the target keeps goes on; a rename is refused', async () => {
+      const root = await b.root()
+      const m = await target(b.fs, root, { a: 'same\n' })
+      const D = await write(b.fs, joinPath(root, 'D'), { a: 'same\n', twin: 'same\n' })
+      const r = await apply(await plan(m, b.fs, D), b.fs, D)
+      expect(r.errors).toEqual([])
+      expect(await read(b.fs, D)).toEqual({ a: 'same\n' })
+
+      const m2 = await target(b.fs, joinPath(root, 'R'), { y: 'X\n' })
+      const D2 = await write(b.fs, joinPath(root, 'D2'), { x: 'X\n' })
+      await expect(apply(await plan(m2, b.fs, D2), b.fs, D2)).rejects.toThrow('(x)')
+      expect(await read(b.fs, D2)).toEqual({ x: 'X\n' })
+    })
+
     it('with a store, the lost bytes are kept in it before the first change', async () => {
       const root = await b.root()
       const store = new MemoryStore()
