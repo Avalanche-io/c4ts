@@ -46,7 +46,10 @@ export interface ReconcileOptions {
    * Go on, with no store, even though files would be removed or written
    * over whose bytes would then be in the result nowhere (see apply). This
    * is the caller saying, for this call, that losing them is meant. With a
-   * store the bytes are kept in it, and this has no effect.
+   * store the bytes are kept in it first; then this matters only for a file
+   * whose bytes couldn't be kept (one that can't be read, or that the store
+   * didn't take and give back): the run goes on past it, keeping nothing of
+   * it, where without this it would be refused before any change.
    */
   withoutKeeping?: boolean
 }
