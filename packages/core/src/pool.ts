@@ -41,8 +41,8 @@ export async function pool(
   store: Store,
   options?: PoolOptions,
 ): Promise<PoolResult> {
-  // A bundle of a fragment would lack its base's objects and, through the
-  // 1.0.28 gate, wrote the fragment without its base line, so the bundle's
+  // A bundle of a fragment would lack its base's objects and, through
+  // 1.0.27, wrote the fragment without its base line, so the bundle's
   // c4m read as the section alone, a whole tree. Refused, naming the base,
   // before anything is written.
   refuseFragment(manifest, 'pool')

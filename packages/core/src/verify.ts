@@ -39,8 +39,8 @@ export async function verify(
   options?: VerifyOptions,
 ): Promise<VerifyReport> {
   // A fragment describes no tree this can compare a folder with: refused,
-  // naming the base, as c4py's verify_tree refuses it. Through the 1.0.28
-  // gate its section was compared as the whole tree.
+  // naming the base, as c4py's verify_tree refuses it. Through 1.0.27
+  // its section was compared as the whole tree.
   refuseFragment(manifest, 'verify')
   const ok: string[] = []
   const missing: string[] = []

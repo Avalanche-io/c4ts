@@ -282,7 +282,7 @@ export function applyPatch(base: Manifest, patch: Manifest): Manifest {
   // onto that state, which this synchronous function can't check (c4ts
   // hashes asynchronously): refused, naming the base. Parsing the base's
   // c4m followed by the patch applies it, with the C4 ID checked. Through
-  // the 1.0.28 gate it was applied onto any state, unchecked.
+  // 1.0.27 it was applied onto any state, unchecked.
   if (patch.base) {
     throw new C4Error(
       `the patch names base ${patch.base.toString()}; applyPatch can't check that the state it is ` +

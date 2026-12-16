@@ -530,8 +530,8 @@ export async function decode(text: string): Promise<DecodeResult> {
   for (const rawLine of lines) {
     lineNum++
     // Reject CR, before a blank line is skipped: a line holding only CR is
-    // not blank, and core refuses it ("CR (0x0D) not allowed"). Through the
-    // 1.0.28 gate a lone CR line trimmed to '' and was skipped silently.
+    // not blank, and core refuses it ("CR (0x0D) not allowed"). Through
+    // 1.0.27 a lone CR line trimmed to '' and was skipped silently.
     if (rawLine.includes('\r')) {
       throw new InvalidEntryError(`line ${lineNum}: CR (0x0D) not allowed`)
     }

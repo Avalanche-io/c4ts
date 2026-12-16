@@ -88,7 +88,7 @@ const dirs = ['range-data-vector', 'sequence-null-size-vector', 'sequence-size-v
 const LINE: Record<string, Expect> = {
   // add.c4m and remove.c4m name an external base. Since 1.0.28 encode
   // writes the base line first, so each re-encodes to itself, as the vector's
-  // table says (c4ts fragment-1028). Through the 1.0.28 gate the base line
+  // table says. Through 1.0.27 the base line
   // was dropped and they re-encoded to line-1.0.27/range-data-vector/.
   // On 1.0.x a 0 beside a non-empty C4 ID is a known 0 (null, c4 #68, is not on this line).
   'sequence-null-size-vector/frames-zero-spelled.c4m': { kind: 'itself' },

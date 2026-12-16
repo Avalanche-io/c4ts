@@ -158,7 +158,7 @@ export function encode(m: Manifest, options: EncoderOptions = {}): string {
 
   // A fragment (a patch over a base kept elsewhere) is written as one: its
   // base's bare C4 ID first, so it parses back as the same fragment.
-  // Through the 1.0.28 gate the base line was dropped, and the text parsed
+  // Through 1.0.27 the base line was dropped, and the text parsed
   // back as the section alone, a whole tree that reconcile then applied.
   const head = m.base ? m.base.toString() + '\n' : ''
   return head + lines.map(l => l + '\n').join('')

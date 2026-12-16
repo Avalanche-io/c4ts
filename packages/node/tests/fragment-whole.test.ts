@@ -17,7 +17,7 @@ import { pool } from '../../core/src/pool.js'
 import { scan } from '../../core/src/scanner.js'
 import type { FileSystem } from '../../core/src/filesystem.js'
 
-// A fragment is never made to read as whole (c4ts fragment-1028).
+// A fragment is never made to read as whole.
 //
 // A c4m whose first line is a bare C4 ID is a fragment: a patch over a base
 // kept elsewhere. It describes no tree by itself, and c4ts reads no store
@@ -33,7 +33,7 @@ import type { FileSystem } from '../../core/src/filesystem.js'
 //     ObservableManifest wrappers over them; validate throws "fragment";
 //   - the one way to make it whole is to parse the base's c4m followed by
 //     the fragment: the chain's checkpoint is checked against the base.
-// Through the 1.0.28 gate (eec7ad8) encode dropped the base line, and
+// Through 1.0.27 encode dropped the base line, and
 // filter, merge and pool returned or wrote the section alone with no base;
 // reconcile then made a folder that section, removing every file only the
 // base held.
@@ -290,7 +290,7 @@ describe('every public reader of a manifest as a tree refuses a fragment, naming
 // A c4m holding CR is refused, as core refuses it ("line N: CR (0x0D) not
 // allowed"), whether every line ends CRLF, one line holds only CR, or only
 // the last line ends CR. The texts are built here, so this runs alike on
-// every platform. Through the 1.0.28 gate a line holding only CR was
+// every platform. Through 1.0.27 a line holding only CR was
 // skipped as blank, and the rest was read.
 describe('a c4m holding CR is refused, naming the line', () => {
   it('a fragment, a whole c4m and a base followed by a fragment', async () => {

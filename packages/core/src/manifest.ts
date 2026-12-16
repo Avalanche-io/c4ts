@@ -79,7 +79,7 @@ export async function resolveCheckedSections(result: DecodeResult, lines: number
  * read it as a tree, or build a new manifest from it, refuses it rather than
  * take the patch for the whole tree. Parsing the base's c4m followed by the
  * fragment makes it whole (the chain's checkpoint is checked). Internal: not
- * exported from the package. Through the 1.0.28 gate filter, merge,
+ * exported from the package. Through 1.0.27 filter, merge,
  * patchDiff, pool, computeC4ID and the rest took a fragment for the tree of
  * its section alone, and encode dropped its base line.
  */
@@ -437,7 +437,7 @@ export class Manifest {
   /**
    * Validate the manifest for structural errors. A fragment (its base set)
    * is never valid: it throws C4Error "fragment: …", naming the base.
-   * Through the 1.0.28 gate a fragment passed.
+   * Through 1.0.27 a fragment passed.
    */
   validate(): void {
     if (this.base) {
