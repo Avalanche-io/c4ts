@@ -285,9 +285,9 @@ export function applyPatch(base: Manifest, patch: Manifest): Manifest {
   // the 1.0.28 gate it was applied onto any state, unchecked.
   if (patch.base) {
     throw new C4Error(
-      `unresolved external base ${patch.base.toString()}: applyPatch can't check that a patch ` +
-        "naming a base is applied onto it; make it whole first (parse the base's c4m followed by " +
-        'this patch)',
+      `the patch names base ${patch.base.toString()}; applyPatch can't check that the state it is ` +
+        "given is that base (c4ts hashes asynchronously); make it whole first (parse the base's c4m " +
+        'followed by this patch, which checks it)',
     )
   }
   const result = base.copy()

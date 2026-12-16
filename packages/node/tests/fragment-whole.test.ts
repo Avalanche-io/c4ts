@@ -28,7 +28,7 @@ import type { FileSystem } from '../../core/src/filesystem.js'
 //     whose base is set, naming the base: filter, merge, patchDiff, diff,
 //     applyPatch, computeC4ID, canonical, canonicalize, the lookups (get,
 //     has, getByName, entryPath, children, parent, root), files,
-//     directories, duplicates, summary, verify, pool, and the
+//     directories, iteration, duplicates, summary, verify, pool, and the
 //     ObservableManifest wrappers over them; validate throws "fragment";
 //   - the one way to make it whole is to parse the base's c4m followed by
 //     the fragment: the chain's checkpoint is checked against the base.
@@ -130,7 +130,12 @@ for (const kind of ['NodeFS', 'MemoryFS'] as const) {
       const dest = await w.fresh('d')
       const before = await whole(w.fs, dest)
       const again = await Manifest.parse(w.frag.encode())
-      namesBase(await refused(() => reconcile(w, again, dest)), w)
+      const err = await refused(() => reconcile(w, again, dest))
+      namesBase(err, w)
+      // reconcile's own refusal, unchanged: its base check comes first and it
+      // reads the lines past the iteration guard, naming every problem at once.
+      expect(err).toContain('nothing was written or removed')
+      expect(err).toContain('c4ts reads from no store')
       expect(await whole(w.fs, dest)).toBe(before)
     })
 
@@ -163,7 +168,9 @@ for (const kind of ['NodeFS', 'MemoryFS'] as const) {
       const w = await world(kind)
       const dest = await w.fresh('d')
       const before = await whole(w.fs, dest)
-      namesBase(await refused(() => new Workspace(dest, w.fs, w.store).checkout(w.frag)), w)
+      const err = await refused(() => new Workspace(dest, w.fs, w.store).checkout(w.frag))
+      namesBase(err, w)
+      expect(err).toContain('c4ts reads from no store')
       expect(await whole(w.fs, dest)).toBe(before)
     })
 
@@ -171,8 +178,9 @@ for (const kind of ['NodeFS', 'MemoryFS'] as const) {
       const w = await world(kind)
       for (const onto of [w.a, w.b, new Manifest()]) {
         const err = await refused(() => applyPatch(onto, w.frag))
-        namesBase(err, w)
-        expect(err).toContain('applyPatch can\'t check')
+        expect(err).toContain(`the patch names base ${w.frag.base!.toString()}`)
+        expect(err).toContain("applyPatch can't check")
+        expect(err).toContain('make it whole first')
       }
       namesBase(await refused(() => applyPatch(w.frag, w.a)), w, 'applyPatch')
     })
@@ -190,15 +198,20 @@ for (const kind of ['NodeFS', 'MemoryFS'] as const) {
       )
     })
 
-    it('the base chain onto the wrong state is refused by its checkpoint', async () => {
+    it('the base chain onto the wrong state is refused by its checkpoint, naming both C4 IDs', async () => {
       const w = await world(kind)
-      await expect(Manifest.parse(w.b.encode() + w.text)).rejects.toThrow()
+      const err = await refused(() => Manifest.parse(w.b.encode() + w.text))
+      expect(err).toContain('patch ID does not match prior content')
+      expect(err).toContain(`got ${w.frag.base!.toString()}`) // the base the patch names
+      expect(err).toContain(`want ${(await w.b.computeC4ID()).toString()}`) // the state given
     })
   })
 }
 
 // Every public reader of a manifest as a tree, with the name its refusal gives.
 const READERS: Record<string, [string, (m: Manifest, w: World) => unknown]> = {
+  iteration: ['iteration', m => [...m]],
+  'iteration (for of)': ['iteration', m => { for (const _ of m) void _ }],
   computeC4ID: ['computeC4ID', m => m.computeC4ID()],
   canonical: ['canonical', m => m.canonical()],
   canonicalize: ['canonicalize', m => m.copy().canonicalize()],
@@ -251,10 +264,17 @@ describe('every public reader of a manifest as a tree refuses a fragment, naming
     w.b.validate()
   })
 
+  // Lines-level, and so open to a fragment: entries (its lines), copy,
+  // hasNullValues, sortEntries, addEntry, removeEntry, invalidateIndex. None
+  // gives a line a path or reads the lines as a tree.
   it('what a fragment may still do: parse, encode, its base, copy, its lines', async () => {
     const w = await world('MemoryFS')
     expect(w.frag.copy().base?.toString()).toBe(w.frag.base!.toString())
     expect(w.frag.entries.map(e => e.name)).toEqual(['one.txt', 'sub/', 'new.txt'])
+    expect(w.frag.hasNullValues()).toBe(false)
+    const sorted = w.frag.copy()
+    sorted.sortEntries()
+    expect(sorted.entries.length).toBe(3)
     expect((await Manifest.parse(w.frag.encode())).base?.toString()).toBe(w.frag.base!.toString())
   })
 })

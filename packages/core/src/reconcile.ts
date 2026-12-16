@@ -3,7 +3,7 @@ import { identifyBytes } from './id.js'
 import type { FileSystem } from './filesystem.js'
 import { streamToBytes, bytesToStream, joinPath, FileNotFoundError } from './filesystem.js'
 import type { Store } from './store.js'
-import { type Manifest, EMPTY_LISTING_ID } from './manifest.js'
+import { type Manifest, EMPTY_LISTING_ID, walkPaths } from './manifest.js'
 import { type Entry, isDir, NULL_TIMESTAMP, timestampIsNull } from './entry.js'
 import { C4Error } from './errors.js'
 
@@ -375,7 +375,7 @@ function refuseIncomplete(manifest: Manifest): void {
   const folded: string[] = []
   const byReference: string[] = []
   let i = 0
-  for (const [path, entry] of manifest) {
+  for (const [path, entry] of walkPaths(manifest)) {
     const next = entries[i + 1]
     i++
     if (entry.isSequence) {
@@ -391,7 +391,7 @@ function refuseIncomplete(manifest: Manifest): void {
   }
   const files = new Set<string>()
   const folders: string[] = []
-  for (const [path, entry] of manifest) {
+  for (const [path, entry] of walkPaths(manifest)) {
     if (isDir(entry)) folders.push(path.replace(/\/$/, ''))
     else files.add(path)
   }

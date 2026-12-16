@@ -92,6 +92,20 @@ export function refuseFragment(m: Manifest, what: string): void {
   }
 }
 
+/**
+ * Each entry with its full path, without the fragment check: for a caller
+ * that has made it, or that reads a fragment's lines to name everything it
+ * refuses at once (reconcile). Internal: not exported from the package.
+ */
+export function* walkPaths(m: Manifest): Generator<[string, Entry]> {
+  const pathOf = m[PATHS]()
+  for (const entry of m.entries) yield [pathOf.get(entry) ?? entry.name, entry]
+}
+
+// The index walkPaths reads, under a symbol this module doesn't export, so
+// it is no part of the API and no way round the fragment check.
+const PATHS = Symbol('paths')
+
 export class Manifest {
   version: string = '1.0'
   base: C4ID | null = null
@@ -431,12 +445,18 @@ export class Manifest {
     return encode(this, options)
   }
 
-  /** Iterable protocol — yields [path, entry] pairs. */
-  *[Symbol.iterator](): Iterator<[string, Entry]> {
-    const idx = this.ensureIndex()
-    for (const entry of this.entries) {
-      yield [idx.pathOf.get(entry) ?? entry.name, entry]
-    }
+  /**
+   * Iterable protocol — yields [path, entry] pairs. A fragment's lines have
+   * no paths of their own, so iterating one refuses it, naming the base;
+   * its lines are `entries`.
+   */
+  [Symbol.iterator](): Iterator<[string, Entry]> {
+    refuseFragment(this, 'iteration')
+    return walkPaths(this)
+  }
+
+  [PATHS](): Map<Entry, string> {
+    return this.ensureIndex().pathOf
   }
 
   // ---- Private ----
