@@ -48,7 +48,7 @@ await store.remove(id)
 
 ### openStore
 
-Opens the configured content store: `$C4_STORE`, else the first `store` line of `~/.c4/config`, as the c4 CLI and c4py read them. With none configured it throws and creates nothing (through 1.0.28 it created and used `~/.c4/store`).
+Opens the configured content store: `$C4_STORE`, else the `store` line of `~/.c4/config` (or of `~/.c4/co/config` when `~/.c4/config` does not exist), as the c4 CLI reads them. `~/` (and, in the config file, `~` alone) is the home folder. In the config file a store is an absolute path, a path under `~/` or an `s3://` address; any other value is refused. c4ts opens one store: a `C4_STORE` or config naming several (which the CLI opens together), or an S3 store, is refused, naming it. With none configured it throws and creates nothing (through 1.0.27 it created and used `~/.c4/store`).
 
 ```typescript
 import { openStore } from '@avalanche-io/c4-node'

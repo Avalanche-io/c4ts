@@ -1,6 +1,6 @@
 import { readFile, writeFile, mkdir, rm, stat, readdir, rename as fsRename } from 'node:fs/promises'
 import type { Stats } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { type C4ID, identifyBytes, parse as parseC4ID } from '../../core/src/id.js'
 import { bytesToStream, streamToBytes } from '../../core/src/filesystem.js'
@@ -379,21 +379,51 @@ async function countFiles(dir: string): Promise<number> {
 
 /**
  * Open the configured content store: `path` when given, else C4_STORE, else
- * the first `store` line of ~/.c4/config, as the c4 CLI and c4py read them.
+ * the `store` line of ~/.c4/config (or, when that file does not exist,
+ * ~/.c4/co/config, where a store rooted at ~/.c4 once filed it), read as the
+ * c4 CLI reads them. c4ts opens one store: C4_STORE naming several (comma-
+ * separated) or a config with several store lines, which the CLI opens as
+ * one store made of several, is refused, naming them, and so is an S3
+ * store. In the config file a store is an absolute path, a path under ~/
+ * ('~' alone is the home folder) or an s3:// address; any other value is
+ * refused. In C4_STORE a leading '~/' is the home folder too, and any other
+ * relative path is relative to where the program runs.
  * With none configured it throws and creates nothing, as c4py's open_store
- * does. Through the 1.0.28 gate it created ~/.c4/store, silently, and used
- * it, so content went to a store no other tool was told about.
+ * does. Through 1.0.27 it created ~/.c4/store, silently, and used
+ * it, and took a comma-separated C4_STORE as one path.
  */
 export async function openStore(path?: string): Promise<TreeStore> {
   if (path) return new TreeStore(path)
   const envStore = process.env.C4_STORE
-  if (envStore) return new TreeStore(envStore)
-  const configured = await configuredStore()
+  if (envStore) {
+    const named = envStore.split(',').map(s => s.trim()).filter(s => s !== '')
+    if (named.length > 1) {
+      throw new Error(`c4ts opens one store; C4_STORE names several (${envStore}): set it to one path, or pass a path to openStore()`)
+    }
+    const one = named[0] ?? envStore
+    if (one.startsWith('s3://')) {
+      throw new Error(`C4_STORE names an S3 store (${envStore}), which c4ts can't open; pass a path to openStore()`)
+    }
+    return new TreeStore(one.startsWith('~/') ? join(home(), one.slice(2)) : one)
+  }
+  const { file, stores } = await configuredStores()
+  if (stores.length > 1) {
+    throw new Error(`c4ts opens one store; ${file} names several (${stores.join(', ')}): pass a path to openStore()`)
+  }
+  const configured = stores[0]
   if (configured) {
     if (configured.startsWith('s3://')) {
-      throw new Error(`~/.c4/config names an S3 store (${configured}), which c4ts can't open; pass a path to openStore()`)
+      throw new Error(`${file} names an S3 store (${configured}), which c4ts can't open; pass a path to openStore()`)
     }
-    return new TreeStore(configured.startsWith('~/') ? join(home(), configured.slice(2)) : configured)
+    if (configured === '~') return new TreeStore(home())
+    if (configured.startsWith('~/')) return new TreeStore(join(home(), configured.slice(2)))
+    if (!isAbsolute(configured)) {
+      throw new Error(
+        `${file} names the store ${configured}: a store in the config file is an absolute path, ` +
+          'a path under ~/, or an s3:// address',
+      )
+    }
+    return new TreeStore(configured)
   }
   throw new Error('no content store configured: set C4_STORE=/path/to/store, or pass a path to openStore()')
 }
@@ -403,17 +433,26 @@ function home(): string {
 }
 
 /**
- * The first `store` value in ~/.c4/config, read as the c4 CLI reads it:
- * "key = value" or "key value", blank lines and '#' lines skipped. Undefined
- * when the file or the line is absent.
+ * The `store` values of the config file the c4 CLI reads (its
+ * configReadPath): ~/.c4/config, or, when that does not exist, a regular
+ * file ~/.c4/co/config. Lines are "key = value" or "key value"; blank and
+ * '#' lines are skipped. None when the file or the lines are absent.
  */
-async function configuredStore(): Promise<string | undefined> {
+async function configuredStores(): Promise<{ file: string; stores: string[] }> {
+  const root = join(home(), '.c4', 'config')
+  let file = root
+  const rootExists = await stat(root).then(() => true, (e: NodeJS.ErrnoException) => e.code !== 'ENOENT')
+  if (!rootExists) {
+    const displaced = join(home(), '.c4', 'co', 'config')
+    if (await stat(displaced).then(st => st.isFile(), () => false)) file = displaced
+  }
   let text: string
   try {
-    text = await readFile(join(home(), '.c4', 'config'), 'utf8')
+    text = await readFile(file, 'utf8')
   } catch {
-    return undefined
+    return { file, stores: [] }
   }
+  const stores: string[] = []
   for (const raw of text.split('\n')) {
     const line = raw.trim()
     if (line === '' || line.startsWith('#')) continue
@@ -423,7 +462,7 @@ async function configuredStore(): Promise<string | undefined> {
     if (cut < 0) continue
     const key = line.slice(0, cut).trim()
     const value = line.slice(cut + 1).trim()
-    if (key === 'store' && value !== '') return value
+    if (key === 'store' && value !== '') stores.push(value)
   }
-  return undefined
+  return { file, stores }
 }
