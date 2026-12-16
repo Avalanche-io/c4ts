@@ -24,13 +24,13 @@ jobs:
           cache: pnpm
       # The Go reference CLI for the two-way store tests in
       # packages/node/tests/tree-store-layout.test.ts, which read C4_BIN.
-      # Pinned to core release/1.0.27 e00af03 (2026-12-13, the line's tip
-      # for the 1.0.27 tag), so moving it is a deliberate bump.
+      # Pinned to core release/1.0.28 4c4dd4f (2026-12-15, the line's last code
+      # commit for the 1.0.28 tag), so moving it is a deliberate bump.
       - uses: actions/setup-go@v5
         with:
           go-version: stable
           cache: false
-      - run: go install github.com/Avalanche-io/c4/cmd/c4@e00af0318528e8a299ae933901a99d0d94848f58
+      - run: go install github.com/Avalanche-io/c4/cmd/c4@4c4dd4f693eba3d76327750727cffc56c83c3e47
       - run: echo "C4_BIN=$(go env GOPATH)/bin/c4$(go env GOEXE)" >> "$GITHUB_ENV"
         shell: bash
       - run: pnpm install --frozen-lockfile
