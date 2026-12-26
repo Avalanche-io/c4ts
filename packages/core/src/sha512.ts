@@ -1,8 +1,8 @@
 // SHA-512 (FIPS 180-4) computed synchronously. Web Crypto hashes only
-// asynchronously, and merge, which is synchronous, must check that a listing
-// is the one a C4 ID names before it uses it. Only that check calls this:
-// every C4 ID c4ts gives out is hashed by Web Crypto (id.ts). Internal: not
-// exported from the package.
+// asynchronously, and merge and applyPatch, which are synchronous, must check
+// that a folder's children are the listing a C4 ID names. Only that check
+// (isListingOf, diff.ts) calls this: every C4 ID c4ts gives out is hashed by
+// Web Crypto (id.ts). Internal: not exported from the package.
 
 // The constants are the first 64 fractional bits of the cube roots (K) and
 // square roots (H) of the first primes (FIPS 180-4, sections 4.2.3 and

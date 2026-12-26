@@ -212,6 +212,10 @@ const result = merge(base, local, remote)
 // Patch operations
 const { oldID, patch } = await patchDiff(oldManifest, newManifest)
 const patched = applyPatch(oldManifest, patch)
+// A folder line the patch adds or changes, with entries under it, must state
+// the C4 ID and size of what the folder holds once the patch is applied.
+// applyPatch, and parsing a c4m with patches in it, throw InvalidEntryError
+// naming the folder when it doesn't. Through 1.0.28 it was applied.
 
 // A c4m that opens with a bare C4 ID is a message fragment: it describes no
 // tree by itself. Manifest.parse keeps its base's C4 ID in .base and encode

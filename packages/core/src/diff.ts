@@ -1,6 +1,6 @@
-import { type Entry, isDir, canonicalEntry, createEntry } from './entry.js'
-import { Manifest, EMPTY_LISTING_ID, rangeDataFor, restateFolders, getDirectoryChildren, refuseFragment, byReference, carriedByRef, walkPaths } from './manifest.js'
-import { C4Error } from './errors.js'
+import { type Entry, isDir, canonicalEntry, createEntry, NULL_SIZE } from './entry.js'
+import { Manifest, EMPTY_LISTING_ID, blockAt, rangeDataFor, restateFolders, getDirectoryChildren, refuseFragment, byReference, carriedByRef, walkPaths } from './manifest.js'
+import { C4Error, InvalidEntryError } from './errors.js'
 import { C4ID } from './id.js'
 import { sha512Sync } from './sha512.js'
 
@@ -346,9 +346,10 @@ function statesAll(entries: Entry[]): boolean {
 }
 
 // isListingOf reports whether entries, one folder's children, are the
-// listing whose C4 ID is id. merge is synchronous and Web Crypto isn't, so
-// the hash is sha512Sync's; the text is computeC4ID's. This is that hash's
-// only caller. It answers yes or no: no C4 ID it computes is given out.
+// listing whose C4 ID is id. merge and applyPatch, which it serves, are
+// synchronous and Web Crypto isn't, so the hash is sha512Sync's; the text is
+// computeC4ID's. This is that hash's only caller. It answers yes or no: no
+// C4 ID it computes is given out.
 function isListingOf(entries: Entry[], id: C4ID): boolean {
   const listing = new Manifest()
   listing.entries = entries.map(e => ({ ...e, depth: 0 }))
@@ -462,6 +463,14 @@ function pathEntryName(p: string): string {
  * which c4ts reads no store for: applyPatch throws C4Error naming the
  * folder. Through 1.0.28 the patch's own children were taken for all the
  * folder holds.
+ *
+ * A folder line the patch adds or changes, with entries under it, states the
+ * C4 ID and, when not null, the size of what the folder holds once the whole
+ * patch is applied. Both are checked, and applyPatch throws
+ * InvalidEntryError naming the folder when either is wrong; neither is
+ * derived again to fit. A line restated byte for byte is context for what is
+ * under it and isn't checked, nor is one with a null C4 ID. Through 1.0.28
+ * such a patch was applied.
  */
 export function applyPatch(base: Manifest, patch: Manifest): Manifest {
   refuseFragment(base, 'applyPatch')
@@ -485,12 +494,13 @@ export function applyPatch(base: Manifest, patch: Manifest): Manifest {
     byPath.set(path, entry)
   }
 
-  const patchPaths: string[] = []
+  // The folders the patch lists something under.
+  const declaring = new Set<string>()
   for (const [path] of patch) {
-    patchPaths.push(path)
+    for (let i = path.indexOf('/'); i >= 0 && i < path.length - 1; i = path.indexOf('/', i + 1)) declaring.add(path.slice(0, i + 1))
   }
-  const declaresChildren = (dirPath: string): boolean =>
-    patchPaths.some(p => p !== dirPath && p.startsWith(dirPath))
+  const declaresChildren = (dirPath: string): boolean => declaring.has(dirPath)
+  const restated = new Set<string>() // folder lines to check once the patch is applied
 
   for (const [path, patchEntry] of patch) {
     const existing = byPath.get(path)
@@ -519,6 +529,7 @@ export function applyPatch(base: Manifest, patch: Manifest): Manifest {
     }
     // Modification, or addition.
     byPath.set(path, { ...patchEntry })
+    if (isDir(patchEntry) && declaresChildren(path) && patchEntry.c4id !== null && !patchEntry.c4id.isNil()) restated.add(path)
   }
 
   // Entries in full-path order, so each directory precedes its whole
@@ -532,6 +543,7 @@ export function applyPatch(base: Manifest, patch: Manifest): Manifest {
     .map(([, e]) => e)
   result.invalidateIndex()
   result.sortEntries()
+  checkRestated(result, restated)
   // The patched state carries the ID list of every range it holds, from
   // the base or the patch, and none for a range the patch removed (c4
   // #159; range-data vector, add.c4m onto plain.c4m). Through 2026-11-16
@@ -539,6 +551,40 @@ export function applyPatch(base: Manifest, patch: Manifest): Manifest {
   // frames' C4 IDs, and a removed range kept its list.
   result.rangeData = rangeDataFor(result.entries, base.rangeData, patch.rangeData)
   return result
+}
+
+// checkRestated refuses a folder of m, at a path in restated, whose stated C4
+// ID is not that of what m lists in it, or whose stated size, when not null,
+// is not the one its contents give. As c4m.checkRestated. Nothing in m is
+// changed. A folder is checked before the one above it, whose own C4 ID and
+// size count its line, so the refusal names the line that is wrong. The error
+// gives the size, which is a sum; it gives no C4 ID but the stated one
+// (isListingOf).
+function checkRestated(m: Manifest, restated: Set<string>): void {
+  if (restated.size === 0) return
+  const lines = [...m]
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const [path, dir] = lines[i]
+    if (!restated.has(path)) continue
+    if (!isListingOf(m.children(dir), dir.c4id!)) {
+      throw new InvalidEntryError(
+        `the folder ${path} states C4 ID ${dir.c4id}, which is not that of what it holds after the patch: its line ` +
+          'is not the folder it lists, so the patch is refused',
+      )
+    }
+    if (!(dir.size >= 0)) continue
+    const held = new Manifest()
+    held.entries = blockAt(m.entries, i).map(e => ({ ...e }))
+    held.entries[0].size = NULL_SIZE
+    held.canonicalize() // derives the size from what is under it
+    const size = held.entries[0].size
+    if (size !== dir.size) {
+      throw new InvalidEntryError(
+        `the folder ${path} states size ${dir.size}; what it holds after the patch gives size ${size >= 0 ? size : '-'}: ` +
+          'its line is not the folder it lists, so the patch is refused',
+      )
+    }
+  }
 }
 
 /** Compute the patch between old and new manifests. */
