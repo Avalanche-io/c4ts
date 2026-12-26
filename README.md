@@ -157,7 +157,9 @@ for (const [path, entry] of manifest) { /* all entries */ }
 for (const [path, entry] of manifest.files()) { /* files only */ }
 for (const [path, entry] of manifest.directories()) { /* dirs only */ }
 
-// Filter and query
+// Filter and query. filter throws, naming the folder, when the manifest gives
+// a folder as one line (its C4 ID, nothing listed under it): what it holds
+// can't be seen, so list it first.
 const tsFiles = manifest.filter((path, entry) => path.endsWith('.ts'))
 const dupes = manifest.duplicates() // Map<c4id, paths[]>
 
@@ -171,7 +173,7 @@ const c4id = await manifest.computeC4ID()
 
 // Mutate
 manifest.addEntry(entry)
-manifest.removeEntry(entry)
+manifest.removeEntry(entry) // and everything under it
 manifest.sortEntries()    // files before dirs, natural sort
 manifest.canonicalize()   // derive null folder sizes from children; a folder's time is its own
 ```
@@ -188,6 +190,8 @@ const changes = diff(oldManifest, newManifest)
 // changes.modified -- [{ path, oldEntry, newEntry }]
 // Entries that both carry a C4 ID compare by ID and mode (as in the Go
 // reference); a timestamp-only change to identical content is not a change.
+// A folder either side gives as one line (its C4 ID, nothing listed under it)
+// is compared by its C4 ID: diff throws, naming it, when the two differ.
 
 // Three-way merge, as the Go reference's c4m.Merge
 const result = merge(base, local, remote)
@@ -197,7 +201,11 @@ const result = merge(base, local, remote)
 //                     folder of one name are both kept. A folder the merge
 //                     changes takes the merge's time and has a null C4 ID
 //                     (c4ts hashes asynchronously): materialise and scan
-//                     the result to state it.
+//                     the result to state it. A folder that holds what it
+//                     holds in one input keeps that input's time. Merge
+//                     throws, naming the folder, when the answer depends on
+//                     a folder an input gives as one line and no input
+//                     lists.
 // result.conflicts -- [{ path, base, local, remote }]; resolve every one
 //                     before using result.merged
 
@@ -403,7 +411,8 @@ obs.on('*', (event) => { /* any change */ })
 
 // Mutations fire events
 obs.addEntry(entry)       // fires 'add'
-obs.removeEntry(entry)    // fires 'remove'
+obs.removeEntry(entry)    // fires 'remove' for the entry and each one under it,
+                          // the entry last; then 'modify' for a folder it emptied
 obs.updateEntry(entry, { size: 42 }) // fires 'modify'
 obs.sortEntries()         // fires 'sort'
 

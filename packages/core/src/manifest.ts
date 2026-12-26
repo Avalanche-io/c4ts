@@ -132,6 +132,34 @@ export function byReference(m: Manifest): Map<string, string | null> {
   return out
 }
 
+/**
+ * Whether `e`, a folder of `m`, is a folder given as one line that names
+ * what it holds: a C4 ID other than the empty listing's, and nothing listed
+ * under it. The Go reference's carriedByRef. Unlike byReference it doesn't
+ * count a folder with a null C4 ID, which names nothing to go and read.
+ * Internal: not exported from the package.
+ */
+export function carriedByRef(m: Manifest, e: Entry): boolean {
+  return isDir(e) && e.c4id !== null && !e.c4id.isNil() &&
+    e.c4id.toString() !== EMPTY_LISTING_ID && m.children(e).length === 0
+}
+
+/**
+ * Refuse a manifest that gives any folder as one line (carriedByRef), naming
+ * the first by its full path: `what` would answer for what the folder holds,
+ * and c4ts reads no store for its listing. Internal: not exported from the
+ * package.
+ */
+export function refuseByRef(m: Manifest, what: string): void {
+  for (const [path, e] of walkPaths(m)) {
+    if (!carriedByRef(m, e)) continue
+    throw new C4Error(
+      `${what} can't look inside the folder ${path} (C4 ID ${e.c4id}), carried by reference (no children ` +
+        'listed), and c4ts reads no store for listings; give it with its children listed',
+    )
+  }
+}
+
 export class Manifest {
   version: string = '1.0'
   base: C4ID | null = null
@@ -175,13 +203,29 @@ export class Manifest {
     this._index = null
   }
 
-  /** Remove an entry by reference equality. */
+  /**
+   * Remove an entry, found by reference equality, and everything under it. A
+   * folder left with nothing in it is stated as an empty folder (size 0, the
+   * empty listing's C4 ID); one with a null C4 ID stated nothing to begin
+   * with and keeps its line. The size and C4 ID of any other folder above
+   * the entry are as they were. An entry that isn't in the manifest is
+   * ignored. In a fragment, which lists only what a patch changes, a folder
+   * with nothing listed isn't known to be empty, and keeps its line.
+   *
+   * Through 1.0.28 a folder's line was removed alone, so what the folder
+   * held was read as another folder's; and an emptied folder kept its C4 ID,
+   * which with nothing listed is how a c4m gives a whole folder as one line.
+   */
   removeEntry(e: Entry): void {
     const idx = this.entries.indexOf(e)
-    if (idx !== -1) {
-      this.entries.splice(idx, 1)
-      this._index = null
-    }
+    if (idx === -1) return
+    const parent = this.ensureIndex().parent.get(e)
+    this.entries.splice(idx, blockAt(this.entries, idx).length)
+    this._index = null
+    if (!parent || this.base || parent.c4id === null || parent.c4id.isNil()) return
+    if ((this.ensureIndex().children.get(parent) ?? []).length > 0) return
+    parent.size = 0
+    parent.c4id = C4ID.parse(EMPTY_LISTING_ID)
   }
 
   /** Sort entries: files before directories at each level, natural sort within groups. */
@@ -355,6 +399,12 @@ export class Manifest {
    * Workspace.checkout, then scan) states them. The Go reference's
    * FilterByPath and c4py's filter derive them in the filter.
    *
+   * A folder given as one line (its C4 ID, no children listed) may hold
+   * entries `predicate` would select, and c4ts reads no store for its
+   * listing, so filter throws C4Error naming the folder, whatever
+   * `predicate` says of the line itself. Through 1.0.28 what such a folder
+   * holds was left out, silently.
+   *
    * Through 1.0.26 filter kept only the selected entries, at their depths,
    * with none of the folders above them, so the encoded text read back at
    * other paths: under a file, under no folder, or (a predicate keeping a
@@ -362,6 +412,7 @@ export class Manifest {
    */
   filter(predicate: (path: string, entry: Entry) => boolean): Manifest {
     refuseFragment(this, 'filter')
+    refuseByRef(this, 'filter')
     const idx = this.ensureIndex()
     const paths = this.entries.map(e => idx.pathOf.get(e) ?? e.name)
     const present = new Set<string>()
@@ -380,7 +431,10 @@ export class Manifest {
         filtered.entries.push(copy)
         if (isDir(e)) stated.set(copy, e)
       })
-      restateFolders(filtered.entries, [...stated.keys()], dir => getDirectoryChildren(this.entries, stated.get(dir)!), now)
+      restateFolders(filtered.entries, [...stated.keys()], dir => {
+        const line = stated.get(dir)!
+        return [{ line, children: getDirectoryChildren(this.entries, line) }]
+      }, now)
     }
     // The filtered c4m carries the list of every range it keeps and none
     // for a range it leaves out, as core's FilterByPath and FilterByPrefix
@@ -690,9 +744,11 @@ function propagateMetadata(entries: Entry[]): void {
 
 /**
  * restateFolders states each folder in `folders` (entries of `entries`) as
- * an operation that made `entries` leaves it, deepest first. A folder whose
- * children are, line for line, `was(dir)` (the children it had where its
- * line came from), none of them changed, is unchanged and keeps its line.
+ * an operation that made `entries` leaves it, deepest first. `was(dir)`
+ * gives the same folder in each input, in order: its line and its children
+ * there. A folder whose children are, line for line, those it had in one of
+ * them, none of them changed, is that folder, unchanged (its C4 ID is that
+ * of those lines), and takes the first such line's size, C4 ID and time.
  * Any other folder is changed: it keeps its mode and takes `now`; left with
  * nothing it is empty (size 0, the empty listing's C4 ID); otherwise its C4
  * ID is null, because c4ts hashes asynchronously and this is synchronous,
@@ -700,16 +756,26 @@ function propagateMetadata(entries: Entry[]): void {
  * changed too. Materialising the result and scanning it states the nulls.
  * It is the one folder rule filter and merge share.
  */
-export function restateFolders(entries: Entry[], folders: Entry[], was: (dir: Entry) => Entry[] | undefined, now: Date): void {
+export function restateFolders(entries: Entry[], folders: Entry[], was: (dir: Entry) => Iterable<{ line: Entry; children: Entry[] }>, now: Date): void {
   const changed = new Set<Entry>()
   const unstated = new Set<Entry>() // changed folders whose C4 ID is null
   const lines = (es: Entry[]) => es.map(e => canonicalEntry(e)).sort()
   for (const dir of [...folders].sort((a, b) => b.depth - a.depth)) {
     const kids = getDirectoryChildren(entries, dir)
-    const before = was(dir)
-    if (before !== undefined && kids.length === before.length && kids.every(k => !changed.has(k))) {
-      const a = lines(kids), b = lines(before)
-      if (a.every((l, i) => l === b[i])) continue
+    if (kids.every(k => !changed.has(k))) {
+      const a = lines(kids)
+      let same: Entry | undefined
+      for (const { line, children } of was(dir)) {
+        if (children.length !== kids.length) continue
+        const b = lines(children)
+        if (a.every((l, i) => l === b[i])) { same = line; break }
+      }
+      if (same) {
+        dir.size = same.size
+        dir.c4id = same.c4id
+        dir.timestamp = same.timestamp
+        continue
+      }
     }
     changed.add(dir)
     dir.timestamp = now
@@ -722,6 +788,13 @@ export function restateFolders(entries: Entry[], folders: Entry[], was: (dir: En
     dir.size = kids.some(k => unstated.has(k)) ? NULL_SIZE : calculateDirectorySize(kids)
     unstated.add(dir)
   }
+}
+
+/** The entry at entries[at] and everything under it. Internal: not exported from the package. */
+export function blockAt(entries: Entry[], at: number): Entry[] {
+  let end = at + 1
+  while (end < entries.length && entries[end].depth > entries[at].depth) end++
+  return entries.slice(at, end)
 }
 
 export function getDirectoryChildren(entries: Entry[], dir: Entry): Entry[] {

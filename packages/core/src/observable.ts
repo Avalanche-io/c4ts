@@ -1,5 +1,5 @@
 import type { C4ID } from './id.js'
-import { Manifest } from './manifest.js'
+import { Manifest, blockAt } from './manifest.js'
 import { type Entry, isDir } from './entry.js'
 
 export type ManifestEventType = 'add' | 'remove' | 'modify' | 'sort' | 'batch'
@@ -57,13 +57,24 @@ export class ObservableManifest {
     this.emit({ type: 'add', path, entry })
   }
 
-  /** Remove an entry. Fires 'remove'. */
+  /**
+   * Remove an entry and everything under it, as Manifest.removeEntry. Fires
+   * 'remove' for each entry removed, what a folder holds before the folder,
+   * so the entry asked for is last; then 'modify' for the folder above when
+   * the removal left it empty and its line changed. Every event fires once
+   * the whole removal is made.
+   */
   removeEntry(entry: Entry): void {
-    const path = this.manifest.entryPath(entry)
     const idx = this.manifest.entries.indexOf(entry)
     if (idx === -1) return
+    const removed = blockAt(this.manifest.entries, idx).map(e => ({ path: this.manifest.entryPath(e), entry: e }))
+    const parent = this.manifest.parent(entry)
+    const oldParent = parent && { ...parent }
     this.manifest.removeEntry(entry)
-    this.emit({ type: 'remove', path, entry })
+    for (const { path, entry: e } of removed.reverse()) this.emit({ type: 'remove', path, entry: e })
+    if (parent && oldParent && (parent.size !== oldParent.size || parent.c4id !== oldParent.c4id)) {
+      this.emit({ type: 'modify', path: this.manifest.entryPath(parent), entry: parent, oldEntry: oldParent })
+    }
   }
 
   /** Update fields on an entry. Fires 'modify' with the old snapshot. */

@@ -1,6 +1,8 @@
 import { type Entry, isDir, canonicalEntry, createEntry } from './entry.js'
-import { Manifest, rangeDataFor, restateFolders, getDirectoryChildren, refuseFragment, byReference, walkPaths } from './manifest.js'
+import { Manifest, EMPTY_LISTING_ID, rangeDataFor, restateFolders, getDirectoryChildren, refuseFragment, byReference, carriedByRef, walkPaths } from './manifest.js'
 import { C4Error } from './errors.js'
+import { C4ID } from './id.js'
+import { sha512Sync } from './sha512.js'
 
 /** Result of diffing two manifests. */
 export interface DiffResult {
@@ -9,7 +11,16 @@ export interface DiffResult {
   modified: Array<{ path: string; oldEntry: Entry; newEntry: Entry }>
 }
 
-/** Compute the diff between two manifests. */
+/**
+ * Compute the diff between two manifests.
+ *
+ * A folder both sides have, given on either as one line (its C4 ID, no
+ * children listed), is compared by its C4 ID, as in the Go reference: with
+ * one C4 ID on both sides it is the same folder and nothing under it
+ * differs; with two, diff throws C4Error naming the folder, as what it holds
+ * isn't here to compare. Through 1.0.28 it was taken for an empty folder,
+ * and every file the other side listed in it was reported added or removed.
+ */
 export function diff(oldManifest: Manifest, newManifest: Manifest): DiffResult {
   refuseFragment(oldManifest, 'diff')
   refuseFragment(newManifest, 'diff')
@@ -24,6 +35,29 @@ export function diff(oldManifest: Manifest, newManifest: Manifest): DiffResult {
   const newPaths = new Map<string, Entry>()
   for (const [path, entry] of newManifest) {
     newPaths.set(path, entry)
+  }
+
+  const same: string[] = [] // folders alike by C4 ID, one of them one line
+  for (const path of [...oldPaths.keys()].sort()) {
+    const a = oldPaths.get(path)!, b = newPaths.get(path)
+    if (!b || !(carriedByRef(oldManifest, a) || carriedByRef(newManifest, b))) continue
+    if (!sameID(a, b)) {
+      throw new C4Error(
+        `diff can't look inside the folder ${path} (C4 IDs ${a.c4id ?? '-'}, old, and ${b.c4id ?? '-'}, new), carried ` +
+          'by reference (no children listed), and c4ts reads no store for listings; give both sides with its children listed',
+      )
+    }
+    same.push(path)
+  }
+  for (const paths of same.length > 0 ? [oldPaths, newPaths] : []) {
+    const skip = new Set(same)
+    for (const path of [...paths.keys()]) {
+      for (let i = path.indexOf('/'); i >= 0 && i < path.length - 1; i = path.indexOf('/', i + 1)) {
+        if (!skip.has(path.slice(0, i + 1))) continue
+        paths.delete(path)
+        break
+      }
+    }
   }
 
   // Find removed and modified
@@ -109,8 +143,22 @@ export function setMergeClock(clock: () => Date): void {
  * A folder the merge changes takes the time of the merge and, because this
  * is synchronous and c4ts hashes asynchronously, a null C4 ID, and a null
  * size when a folder under it changed too, as filter's do (restateFolders);
- * materialising the result and scanning it states them. A folder it
- * doesn't change keeps its line.
+ * materialising the result and scanning it states them. A folder that holds
+ * what the same folder holds in an input is that folder, unchanged, and
+ * keeps that input's size, C4 ID and time, a null one included: the input
+ * its line came from first, then local, remote and base. Through 1.0.28
+ * only the first was asked, so a folder unchanged from the remote side,
+ * with anything local lacked under it, took the time of the merge. A folder
+ * the merge leaves with nothing in it is an empty folder: size 0, the empty
+ * listing's C4 ID. Through 1.0.28 it kept its line, C4 ID included, and so
+ * read as the folder it had been, given as one line.
+ *
+ * A folder given as one line (its C4 ID, no children listed) is merged as
+ * it stands where the answer doesn't depend on what it holds. Where it
+ * does, merge throws C4Error naming the folder: c4ts reads no store for
+ * its listing. (A listing one input has answers for the same folder in
+ * another.) Through 1.0.28 such a folder was taken for an empty one and
+ * its files were left out.
  *
  * A merged manifest that names both `p` and `p/` describes no folder a disk
  * can hold: resolve every conflict before using the result.
@@ -122,8 +170,10 @@ export function setMergeClock(clock: () => Date): void {
  */
 export function merge(base: Manifest, local: Manifest, remote: Manifest): MergeResult {
   for (const m of [base, local, remote]) refuseFragment(m, 'merge')
-  const byPath = (m: Manifest) => new Map<string, Entry>([...m])
-  const bm = byPath(base), lm = byPath(local), rm = byPath(remote)
+  const inputs = shareListings([base, local, remote].map(m => ({ m, at: new Map([...m]) })))
+  ;[base, local, remote] = inputs.map(i => i.m)
+  const [bm, lm, rm] = inputs.map(i => i.at)
+  refuseUnseen(inputs[0], inputs[1], inputs[2])
   const merged = new Map<string, Entry>()
   const lineFrom = new Map<Entry, { m: Manifest; e: Entry }>() // a merged folder -> its line's input
   const conflicts: MergeConflict[] = []
@@ -180,13 +230,24 @@ export function merge(base: Manifest, local: Manifest, remote: Manifest): MergeR
   })
   out.sortEntries()
 
-  // Every folder that holds children is restated; one carried by
-  // reference (no children listed) keeps its line, as in the reference.
-  const folders = out.entries.filter(e => isDir(e) && getDirectoryChildren(out.entries, e).length > 0)
+  // Every folder that lists children, or that the merge emptied, is
+  // restated; one that every input has as one line keeps its line.
+  const pathOf = new Map([...merged].map(([p, e]) => [e, p]))
+  const folders = out.entries.filter(e => isDir(e) &&
+    (getDirectoryChildren(out.entries, e).length > 0 || !carriedWhole(pathOf.get(e)!, inputs)))
   const now = new Date(Math.floor(mergeNow().getTime() / 1000) * 1000)
   restateFolders(out.entries, folders, dir => {
+    const p = pathOf.get(dir)!
     const src = lineFrom.get(dir)
-    return src ? getDirectoryChildren(src.m.entries, src.e) : undefined
+    const same = src ? [src] : []
+    for (const [m, at] of [[local, lm], [remote, rm], [base, bm]] as const) {
+      const e = at.get(p)
+      if (e) same.push({ m, e })
+    }
+    // An input's folder with nothing listed is only the empty folder when
+    // its C4 ID says so.
+    return same.map(({ m, e }) => ({ line: e, children: m.children(e) }))
+      .filter(({ line, children }) => children.length > 0 || line.c4id?.toString() === EMPTY_LISTING_ID)
   }, now)
 
   // The merged state carries the ID list of every range it holds, from
@@ -195,6 +256,126 @@ export function merge(base: Manifest, local: Manifest, remote: Manifest): MergeR
   // merged.c4m).
   out.rangeData = rangeDataFor(out.entries, base.rangeData, local.rangeData, remote.rangeData)
   return { merged: out, conflicts }
+}
+
+/** One input of a merge, and its entries by full path. */
+interface MergeInput { m: Manifest; at: Map<string, Entry> }
+
+// refuseUnseen refuses a merge whose answer depends on what a folder carried
+// by reference holds, naming the first such folder. As c4m.unseenInMerge.
+function refuseUnseen(base: MergeInput, local: MergeInput, remote: MergeInput): void {
+  const paths = [...new Set([...base.at.keys(), ...local.at.keys(), ...remote.at.keys()])].sort()
+  const unseen = paths.find(p => p.endsWith('/') && needsListing(p, base, local, remote))
+  if (unseen === undefined) return
+  throw new C4Error(
+    `merge can't look inside the folder ${unseen}, carried by reference (no children listed), and c4ts ` +
+      'reads no store for listings; give every input with its children listed',
+  )
+}
+
+// needsListing reports whether merging the folder at p needs the listing of
+// an input that carries it by reference, as c4m.needsListing. shareListings
+// has run, so no input lists a folder that another carries by the same C4
+// ID. It does not where:
+//   - only one side has the folder and the base doesn't: its line is kept;
+//   - the base doesn't have it, and both sides have the same folder by C4
+//     ID, which one of them lists: what it lists is the result;
+//   - every input that has it carries the same folder, by C4 ID: its line is
+//     kept, or it is gone where one side removed it;
+//   - the base and one side carry the same folder and the other side's is
+//     listed: that side's folder is the result, whole.
+function needsListing(p: string, base: MergeInput, local: MergeInput, remote: MergeInput): boolean {
+  const b = base.at.get(p), l = local.at.get(p), r = remote.at.get(p)
+  const bRef = b !== undefined && carriedByRef(base.m, b)
+  const lRef = l !== undefined && carriedByRef(local.m, l)
+  const rRef = r !== undefined && carriedByRef(remote.m, r)
+  if (!bRef && !lRef && !rRef) return false
+  if (!b && (!l || !r)) return false
+  if ((!b || bRef) && (!l || lRef) && (!r || rRef)) {
+    const have = [b, l, r].filter((e): e is Entry => e !== undefined)
+    return !have.every(e => sameID(e, have[0]))
+  }
+  if (!b && lRef) return !sameID(l!, r!) || !isListingOf(remote.m.children(r!), r!.c4id!)
+  if (!b && rRef) return !sameID(l!, r!) || !isListingOf(local.m.children(l!), l!.c4id!)
+  if (bRef && lRef && r && !rRef) return !sameID(b, l)
+  if (bRef && rRef && l && !lRef) return !sameID(b, r)
+  return true
+}
+
+// shareListings gives every folder one input carries by reference the
+// children another input lists at the same path, where they are the listing
+// with that C4 ID: one C4 ID is one listing. Each input's children there are
+// tried in order, and used only when they hash to the ID (isListingOf), so a
+// folder listed in part, or edited under its old C4 ID, answers for no
+// other, and only when they name every folder among them (statesAll). As c4m.shareListings. The inputs are not changed.
+function shareListings(inputs: MergeInput[]): MergeInput[] {
+  if (!inputs.some(({ m }) => m.entries.some(e => carriedByRef(m, e)))) return inputs
+  const found = new Map<string, Entry[] | undefined>()
+  // The listing with e's C4 ID, from the first input that has it at p.
+  const listing = (p: string, e: Entry): Entry[] | undefined => {
+    const key = `${e.c4id} ${p}`
+    if (!found.has(key)) {
+      found.set(key, inputs.flatMap(({ m, at }) => {
+        const other = at.get(p)
+        return other?.c4id && !other.c4id.isNil() ? [m.children(other)] : []
+      }).find(kids => kids.length > 0 && statesAll(kids) && isListingOf(kids, e.c4id!)))
+    }
+    return found.get(key)
+  }
+  return inputs.map(({ m, at }) => {
+    const out = new Manifest()
+    out.version = m.version
+    out.rangeData = m.rangeData
+    const newAt = new Map<string, Entry>()
+    // A shared child may be one line too, and listed by a third input.
+    const add = (p: string, e: Entry, oneLine: boolean) => {
+      out.entries.push(e)
+      newAt.set(p, e)
+      if (oneLine) for (const k of listing(p, e) ?? []) add(p + k.name, k, isDir(k) && k.c4id !== null && !k.c4id.isNil())
+    }
+    for (const [p, e] of at) add(p, e, carriedByRef(m, e))
+    return { m: out, at: newAt }
+  })
+}
+
+// statesAll reports whether entries, one folder's children, name every
+// folder among them by a C4 ID. Where one is null, what that folder holds was
+// never stated, so two inputs with this listing can still differ in it.
+function statesAll(entries: Entry[]): boolean {
+  return entries.every(e => !isDir(e) || (e.c4id !== null && !e.c4id.isNil()))
+}
+
+// isListingOf reports whether entries, one folder's children, are the
+// listing whose C4 ID is id. merge is synchronous and Web Crypto isn't, so
+// the hash is sha512Sync's; the text is computeC4ID's. This is that hash's
+// only caller. It answers yes or no: no C4 ID it computes is given out.
+function isListingOf(entries: Entry[], id: C4ID): boolean {
+  const listing = new Manifest()
+  listing.entries = entries.map(e => ({ ...e, depth: 0 }))
+  listing.canonicalize()
+  return new C4ID(sha512Sync(new TextEncoder().encode(listing.canonical()))).equals(id)
+}
+
+// carriedWhole reports whether the folder at p, which the merge result lists
+// nothing under, is what each input that has it says: nothing listed under
+// it there either, and one C4 ID throughout. (Where one of them is null, what
+// the folder holds was never stated, and its line is kept.) As
+// c4m.carriedWhole.
+function carriedWhole(p: string, inputs: MergeInput[]): boolean {
+  const lines: Entry[] = []
+  for (const { m, at } of inputs) {
+    const e = at.get(p)
+    if (!e) continue
+    if (m.children(e).length > 0) return false
+    lines.push(e)
+  }
+  return lines.every(e => sameID(e, lines[0])) || lines.some(e => e.c4id === null || e.c4id.isNil())
+}
+
+/** Whether two entries state one C4 ID; two null ones do, as in Go. */
+function sameID(a: Entry, b: Entry): boolean {
+  const aNull = a.c4id === null || a.c4id.isNil(), bNull = b.c4id === null || b.c4id.isNil()
+  return aNull || bNull ? aNull === bNull : a.c4id!.equals(b.c4id!)
 }
 
 // mergeEqual: two files are the same change when they name the same
@@ -275,6 +456,12 @@ function pathEntryName(p: string): string {
  * discarded the directory, the children just declared, and everything the
  * patch never mentioned beneath it. To remove a subtree, restate the
  * directory alone.
+ *
+ * A patch that lists anything under a folder the base gives as one line (its
+ * C4 ID, no children listed) is applied to that folder's whole listing,
+ * which c4ts reads no store for: applyPatch throws C4Error naming the
+ * folder. Through 1.0.28 the patch's own children were taken for all the
+ * folder holds.
  */
 export function applyPatch(base: Manifest, patch: Manifest): Manifest {
   refuseFragment(base, 'applyPatch')
@@ -307,6 +494,13 @@ export function applyPatch(base: Manifest, patch: Manifest): Manifest {
 
   for (const [path, patchEntry] of patch) {
     const existing = byPath.get(path)
+    const held = base.get(path)
+    if (held && carriedByRef(base, held) && declaresChildren(path)) {
+      throw new C4Error(
+        `applyPatch can't look inside the folder ${path} (C4 ID ${held.c4id}), carried by reference (no ` +
+          'children listed), and c4ts reads no store for listings; give the base with its children listed',
+      )
+    }
     if (existing && entriesIdentical(existing, patchEntry)) {
       if (isDir(patchEntry) && declaresChildren(path)) {
         // Deepening: the directory stays as the base holds it; its

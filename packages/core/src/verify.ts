@@ -1,5 +1,5 @@
 import type { FileSystem } from './filesystem.js'
-import { type Manifest, refuseFragment } from './manifest.js'
+import { type Manifest, refuseByRef, refuseFragment } from './manifest.js'
 import { identifyBytes } from './id.js'
 import { isDir } from './entry.js'
 import { streamToBytes, joinPath, FileNotFoundError } from './filesystem.js'
@@ -42,6 +42,9 @@ export async function verify(
   // naming the base, as c4py's verify_tree refuses it. Through 1.0.27
   // its section was compared as the whole tree.
   refuseFragment(manifest, 'verify')
+  // What a folder given as one line holds can't be compared. Through 1.0.28
+  // its files were reported extra, or, the folder gone from disk, not at all.
+  refuseByRef(manifest, 'verify')
   const ok: string[] = []
   const missing: string[] = []
   const corrupt: CorruptEntry[] = []

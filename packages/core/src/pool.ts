@@ -3,7 +3,7 @@ import { parse as parseC4ID } from './id.js'
 import type { FileSystem } from './filesystem.js'
 import { joinPath, streamToBytes, bytesToStream } from './filesystem.js'
 import type { Store } from './store.js'
-import { Manifest, refuseFragment } from './manifest.js'
+import { Manifest, refuseByRef, refuseFragment } from './manifest.js'
 import { isDir } from './entry.js'
 
 /** Result of a pool (bundle) operation. */
@@ -46,6 +46,9 @@ export async function pool(
   // c4m read as the section alone, a whole tree. Refused, naming the base,
   // before anything is written.
   refuseFragment(manifest, 'pool')
+  // Nor can it bundle what a folder given as one line holds. Through 1.0.28
+  // the bundle lacked those files' objects and `missing` didn't count them.
+  refuseByRef(manifest, 'pool')
   const name = options?.manifestName ?? 'manifest.c4m'
   const objectsDir = joinPath(outputDir, 'objects')
   let copied = 0
