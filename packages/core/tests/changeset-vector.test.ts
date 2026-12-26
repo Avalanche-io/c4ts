@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { Manifest } from '../src/manifest.js'
 import { encode } from '../src/encoder.js'
@@ -8,14 +8,14 @@ import { MemoryFS } from '../src/memory-fs.js'
 import { scan } from '../src/scanner.js'
 
 // The shared changeset vector (c4 #175, c4m/testdata/changeset-vector),
-// vendored byte for byte from c4 caa6ef7 (#180, release/1.0.27), which adds
-// the second step, v2 to v3, removing the directory sub/deep/. Its MUST rule:
+// copied byte for byte. Its second step, v2 to v3, removes the directory
+// sub/deep/; its third, meta to meta-v2, changes files in folders whose own
+// lines, with null C4 IDs, stay the same. Its MUST rule:
 // every patch writer, given each step's old and new states, writes that
 // step's changeset byte for byte, and every chain reader resolves the step's
-// chain to its new state. c4ts writes a changeset as c4 diff does. On the
-// 1.0.x line the encoder drops a base line (keeping it, c4 #145, is not on this line), so
-// the old state's C4 ID is printed before the encoded patch, as core
-// release/1.0.27's c4 diff does.
+// chain to its new state. c4ts writes a changeset as c4 diff does:
+// patchDiff's patch names no base, so the old state's C4 ID is written before
+// it.
 
 const dir = fileURLToPath(new URL('./fixtures/changeset-vector/', import.meta.url))
 const load = (name: string) => readFile(dir + name, 'utf8')
@@ -29,6 +29,7 @@ async function changeset(oldName: string, newName: string): Promise<string> {
 const steps = [
   { old: 'base.c4m', new: 'v2.c4m', changeset: 'changeset.c4m', chain: 'chain.c4m' },
   { old: 'v2.c4m', new: 'v3.c4m', changeset: 'changeset-v3.c4m', chain: 'chain-v3.c4m' },
+  { old: 'meta.c4m', new: 'meta-v2.c4m', changeset: 'changeset-meta.c4m', chain: 'chain-meta.c4m' },
 ]
 
 describe.each(steps)('changeset vector, $old to $new', (st) => {
@@ -56,7 +57,25 @@ describe.each(steps)('changeset vector, $old to $new', (st) => {
   })
 })
 
+// The README's round-trip table, read from it: every file decoded and encoded
+// again.
+describe('changeset vector, round trip', () => {
+  it('every file re-encodes to what the README says', async () => {
+    const table = (await load('README.md')).split('## Round trip')[1]
+    const rows = [...table.matchAll(/^\| `(\S+\.c4m)` +\| (?:itself|`(\S+\.c4m)`) +\|$/gm)]
+    expect(rows.map(r => r[1]).sort()).toEqual((await readdir(dir)).filter(f => f.endsWith('.c4m')).sort())
+    for (const [, name, to] of rows) expect(encode(await parse(name)), name).toBe(await load(to ?? name))
+  })
+})
+
 describe('changeset vector, the rows each step pins', () => {
+  it('changeset-meta.c4m holds the lines of sub/ and sub/deep/, which did not change', async () => {
+    const [a, b] = [await parse('meta.c4m'), await parse('meta-v2.c4m')]
+    const { patch } = await patchDiff(a, b)
+    expect([...patch].map(([p]) => p)).toEqual(['aa/', 'aa/w', 'sub/', 'sub/y', 'sub/deep/', 'sub/deep/z'])
+    for (const p of ['sub/', 'sub/deep/']) expect(patch.get(p)).toEqual(a.get(p))
+  })
+
   it('chain.c4m holds no sub/gone.txt', async () => {
     expect((await parse('chain.c4m')).has('sub/gone.txt')).toBe(false)
   })

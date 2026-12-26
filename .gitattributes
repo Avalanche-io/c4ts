@@ -26,5 +26,6 @@ packages/core/tests/fixtures/folder-time-vector/* -text
 packages/core/tests/fixtures/merge-vector/** -text
 packages/core/tests/fixtures/by-reference-vector/** -text
 packages/core/tests/fixtures/changed-folder-vector/** -text
+packages/core/tests/fixtures/unchanged-folder-line/** -text
 packages/core/tests/fixtures/legacy-checkpoint/* -text
 packages/core/tests/fixtures/id-parse-vector/* -text

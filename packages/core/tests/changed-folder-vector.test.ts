@@ -43,8 +43,12 @@ describe('changed-folder vector', () => {
   }
 })
 
-/** A whole tree of files (each holding its own path), its folders stated. A path ending in / is a folder. */
-async function tree(files: string[], folderTime: Date): Promise<Manifest> {
+/**
+ * A whole tree of files (each holding its own path), its folders stated. A
+ * path ending in / is a folder. A folder at a depth `unstated` gives a size
+ * for has a null C4 ID and that size (0 when it holds nothing).
+ */
+async function tree(files: string[], folderTime: Date, unstated?: (depth: number) => number | undefined): Promise<Manifest> {
   const paths = new Set<string>()
   for (const f of files) {
     paths.add(f)
@@ -67,6 +71,10 @@ async function tree(files: string[], folderTime: Date): Promise<Manifest> {
     level.entries = [{ ...dir, depth: 0 }, ...listing.entries.map(e => ({ ...e, depth: 1 }))]
     level.canonicalize()
     dir.size = level.entries[0].size
+    const size = unstated?.(dir.depth)
+    if (size === undefined) continue
+    dir.c4id = null
+    if (listing.entries.length > 0) dir.size = size
   }
   return m
 }
@@ -165,6 +173,21 @@ describe('a patch that gives a listed folder another C4 ID with nothing under it
   })
 })
 
+// Through 1.0.28 patchDiff left out the line of a folder that changed only
+// below. The shared changeset vector holds that shape after another folder's
+// line; here it is the patch's first line, where what changed was written
+// under no folder.
+describe("patchDiff writes a folder's line when only what is under it changed", () => {
+  it("first in the patch: core's text, byte for byte, which applied gives the new tree", async () => {
+    const read = (f: string) => readFileSync(join(__dirname, 'fixtures', 'unchanged-folder-line', f), 'utf8')
+    const a = await Manifest.parse(read('old.c4m')), b = await Manifest.parse(read('new.c4m'))
+    const { oldID, patch } = await patchDiff(a, b)
+    expect(`${oldID}\n${encode(patch)}`).toBe(read('diff.c4m'))
+    expect(encode(applyPatch(a, patch))).toBe(read('new.c4m'))
+    expect(encode(await Manifest.parse(read('old.c4m') + read('diff.c4m')))).toBe(read('new.c4m'))
+  })
+})
+
 describe("patchDiff's own patches pass the check", () => {
   it('for every pair of these trees, applied and as a chain', { timeout: 60_000 }, async () => {
     const shapes = [
@@ -173,17 +196,33 @@ describe("patchDiff's own patches pass the check", () => {
     ]
     const trees: Manifest[] = []
     for (const files of shapes) for (const time of [L, new Date(0)]) trees.push(await tree(files, time))
-    let ran = 0
-    for (const a of trees) {
-      for (const b of trees) {
-        const { oldID, patch } = await patchDiff(a, b)
-        expect(encode(applyPatch(a, patch))).toBe(encode(b))
-        if (a.entries.length > 0 && patch.entries.length > 0) {
-          expect(encode(await Manifest.parse(`${encode(a)}${oldID}\n${encode(patch)}`))).toBe(encode(b))
-        }
-        ran++
-      }
-    }
-    expect(ran).toBe(30 * 30)
+    expect(await sweep(trees)).toBe(30 * 30)
+  })
+
+  // A folder's line is then often the same on both sides of a change under it.
+  it('and where folders at one level or every level have null C4 IDs, and null or equal sizes', { timeout: 60_000 }, async () => {
+    const shapes = [['d/'], ['d/a'], ['d/b'], ['d/a', 'e/x/a'], ['d/x/a', 'e/a'], ['d/x/a', 'd/x/b', 'e/b'], ['d/x/b', 'd/y/a', 'f'], ['d/x/y/a', 'd/x/a', 'e/x/b']]
+    const unstated: Array<(depth: number) => number | undefined> = [
+      () => undefined, () => -1, () => 40, depth => (depth === 0 ? 40 : undefined), depth => (depth === 1 ? 40 : undefined),
+      depth => (depth === 1 ? -1 : undefined),
+    ]
+    const trees: Manifest[] = []
+    for (const files of shapes) for (const u of unstated) trees.push(await tree(files, L, u))
+    expect(await sweep(trees)).toBe(48 * 48)
   })
 })
+
+/** Checks patchDiff's patch between every two of trees, applied and as a chain; gives how many it checked. */
+async function sweep(trees: Manifest[]): Promise<number> {
+  let ran = 0
+  for (const a of trees) {
+    for (const b of trees) {
+      const { oldID, patch } = await patchDiff(a, b)
+      const want = encode(b), chain = `${encode(a)}${oldID}\n${encode(patch)}`
+      expect(encode(applyPatch(a, patch)), chain).toBe(want)
+      if (a.entries.length > 0 && patch.entries.length > 0) expect(encode(await Manifest.parse(chain)), chain).toBe(want)
+      ran++
+    }
+  }
+  return ran
+}

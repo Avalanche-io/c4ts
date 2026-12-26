@@ -66,12 +66,15 @@ async function tree(files: Record<string, Date>, folderTime: Date): Promise<Mani
     }
   }
   m.sortEntries()
-  for (const e of m.entries) if (isDir(e) && m.children(e).length === 0) e.size = 0
-  m.canonicalize()
+  // Deepest first: a folder's size counts its children's finished lines.
   for (const dir of m.entries.filter(isDir).sort((a, b) => b.depth - a.depth)) {
     const listing = new Manifest()
     listing.entries = m.children(dir).map(e => ({ ...e, depth: 0 }))
     dir.c4id = await listing.computeC4ID()
+    const level = new Manifest()
+    level.entries = [{ ...dir, depth: 0 }, ...listing.entries.map(e => ({ ...e, depth: 1 }))]
+    level.canonicalize()
+    dir.size = level.entries[0].size
   }
   return m
 }

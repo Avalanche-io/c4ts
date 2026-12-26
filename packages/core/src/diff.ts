@@ -687,6 +687,22 @@ export async function patchDiff(oldManifest: Manifest, newManifest: Manifest): P
     }
   }
 
+  // A line under a folder needs the folder's line before it. A folder that
+  // both sides hold by an identical line (a null C4 ID, say, at the same size
+  // and time) has none yet: restated with children under it, it is deepened,
+  // as core's PatchDiff writes it. Through 1.0.28 it was left out, so what
+  // changed under it was written, and applied, under the folder before it.
+  const written = new Set(lines.map(l => l.path))
+  for (const { path } of [...lines]) {
+    for (let i = path.indexOf('/'); i >= 0 && i < path.length - 1; i = path.indexOf('/', i + 1)) {
+      const dir = path.slice(0, i + 1)
+      if (written.has(dir)) continue
+      written.add(dir)
+      const entry = newPaths.get(dir)
+      if (entry) lines.push({ path: dir, entry })
+    }
+  }
+
   // The section is written in tree order: sorted by full path, a directory
   // comes before everything under it and its subtree is contiguous, so the
   // encoder's sibling sort can then put files before directories, as every
