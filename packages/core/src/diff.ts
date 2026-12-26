@@ -469,8 +469,10 @@ function pathEntryName(p: string): string {
  * patch is applied. Both are checked, and applyPatch throws
  * InvalidEntryError naming the folder when either is wrong; neither is
  * derived again to fit. A line restated byte for byte is context for what is
- * under it and isn't checked, nor is one with a null C4 ID. Through 1.0.28
- * such a patch was applied.
+ * under it and isn't checked, nor is one with a null C4 ID. Nor may a patch
+ * give a folder another C4 ID with nothing listed under it where the base
+ * lists the folder's children: kept, they would sit under a line naming
+ * others. That is InvalidEntryError too. Through 1.0.28 both were applied.
  */
 export function applyPatch(base: Manifest, patch: Manifest): Manifest {
   refuseFragment(base, 'applyPatch')
@@ -526,6 +528,14 @@ export function applyPatch(base: Manifest, patch: Manifest): Manifest {
         }
       }
       continue
+    }
+    if (held && isDir(held) && !declaresChildren(path) && base.children(held).length > 0 &&
+        held.c4id !== null && !held.c4id.isNil() && patchEntry.c4id !== null && !patchEntry.c4id.isNil() && !sameID(held, patchEntry)) {
+      throw new InvalidEntryError(
+        `${path} is restated by the C4 ID ${patchEntry.c4id} with nothing listed under it, where the state lists the ` +
+          `children of ${held.c4id}: kept, they would sit under a line naming others, so the patch is refused; list ` +
+          'the children that change',
+      )
     }
     // Modification, or addition.
     byPath.set(path, { ...patchEntry })

@@ -123,6 +123,48 @@ describe('applyPatch checks the folder lines a patch adds or changes', () => {
   })
 })
 
+// The patch says the folder is another one and nothing of how it differs, so
+// the children the base lists would sit under a line naming others. Through
+// 1.0.28 c4ts kept them there. The Go reference refuses it too.
+describe('a patch that gives a listed folder another C4 ID with nothing under it', () => {
+  const sides = async () => {
+    const a = await tree(['p/sub/a', 'p/f'], L), b = await tree(['p/sub/a', 'p/sub/b', 'p/f'], R)
+    const { oldID, patch } = await patchDiff(a, b)
+    patch.removeEntry(patch.get('p/sub/b')!)
+    Object.assign(patch.get('p/sub/')!, b.get('p/sub/')!, { depth: 1 })
+    return { a, b, oldID, patch }
+  }
+
+  it('is refused, naming the folder and both C4 IDs, by applyPatch and every reader', async () => {
+    const { a, b, oldID, patch } = await sides()
+    const says = `p/sub/ is restated by the C4 ID ${b.get('p/sub/')!.c4id} with nothing listed under it, ` +
+      `where the state lists the children of ${a.get('p/sub/')!.c4id}`
+    expect(() => applyPatch(a, patch)).toThrow(InvalidEntryError)
+    expect(() => applyPatch(a, patch)).toThrow(says)
+    const chain = `${encode(a)}${oldID}\n${encode(patch)}`
+    for (const reader of [decode, loads, (t: string) => Manifest.parse(t)]) await expect(reader(chain)).rejects.toThrow(says)
+  })
+
+  it('is applied where the C4 ID is the same, either is null, or the base lists nothing', async () => {
+    const { a, b, patch } = await sides()
+    const line = patch.get('p/sub/')!
+    patch.get('p/')!.c4id = null // p/'s own line isn't what this is about
+    const was = a.get('p/sub/')!, id = b.get('p/sub/')!.c4id
+    line.c4id = was.c4id // a new time alone
+    expect(applyPatch(a, patch).get('p/sub/')!.timestamp).toEqual(R)
+    line.c4id = null
+    expect(applyPatch(a, patch).has('p/sub/a')).toBe(true)
+    line.c4id = id
+    const unstated = a.copy()
+    unstated.get('p/sub/')!.c4id = null
+    expect(applyPatch(unstated, patch).get('p/sub/')!.c4id!.equals(id!)).toBe(true)
+    const oneLine = a.copy()
+    oneLine.entries = oneLine.entries.filter(e => e.depth < 2)
+    oneLine.invalidateIndex()
+    expect(applyPatch(oneLine, patch).get('p/sub/')!.c4id!.equals(id!)).toBe(true)
+  })
+})
+
 describe("patchDiff's own patches pass the check", () => {
   it('for every pair of these trees, applied and as a chain', { timeout: 60_000 }, async () => {
     const shapes = [
